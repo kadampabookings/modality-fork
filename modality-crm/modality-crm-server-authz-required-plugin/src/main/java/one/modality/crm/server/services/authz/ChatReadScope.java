@@ -236,31 +236,73 @@ final class ChatReadScope implements ClientReadScope.Provider, ClientScopeToken.
      * {@code event} instead — a few thousand rows, both columns indexed — and leaves the big table a plain
      * {@code in (subquery)}, which it can plan as a semi-join over the foreign key.
      *
-     * <p><b>WHICH CALLERS THIS HELPS, measured rather than assumed — and it is not all of them.</b> The
-     * semi-join only pays when the granted set is SELECTIVE. On staging, against 294,713 documents and
-     * 59,858 persons (buffers, because wall-clock on staging moves by an order of magnitude with load and
-     * parallel workers; every pair below was taken back to back):
+     * <p><b>WHICH CALLERS THIS HELPS, re-measured 2026-11-29 after the deploy — and the first version of
+     * this javadoc was wrong about the second row.</b> It said an organisation grant was "no gain, and no
+     * loss", on a pair of numbers taken while the staging instance was throttling. On a healthy instance
+     * the organisation case is not a wash at all: it changes which PLAN Postgres picks, and the direction
+     * depends on what is in cache. Against 294,713 documents and 59,858 persons, each pair back to back in
+     * one session:
      *
      * <ul>
-     *   <li><b>An event grant</b> ({@code CALLER_GRANTED_EVENTS} = one event, 467 documents) —
-     *       {@code Document} <b>1,609 → 34</b> buffers, {@code Person} <b>15,346 → 2,042</b>. This is the
-     *       case that motivated the change: 343 ms → 1 ms and 3,357 ms → 304 ms when staging was
-     *       responsive.</li>
-     *   <li><b>An organisation grant</b> (organisation 151, 783 events, 78,599 documents) —
-     *       {@code Document} <b>1,736 → 1,735</b> buffers. No gain, and no loss. The subquery returns 783
-     *       event ids, so most of the table is touched whichever way it is written and a scan is the right
-     *       plan. {@code Person} for organisation 1 is the same story: 25,367 rows either way.</li>
+     *   <li><b>An event grant</b> (one event, 467 documents) — {@code Document} <b>1,609 → 34</b> buffers,
+     *       343 ms → 1 ms. {@code Person} <b>15,346 → 2,040</b> buffers; measured through the SERVER after
+     *       deploy, with bound parameters, at <b>17.7 ms</b>. An unambiguous win, and the case that
+     *       motivated the change.</li>
+     *   <li><b>An organisation grant</b> — {@code Document} (org 151, 783 events) <b>1,893 → 1,735</b>
+     *       buffers, 400 ms → 226 ms, a small win. {@code Person} (org 1, 77 events) is the awkward one:
+     *       <b>15,378 → 41,754</b> buffers, because the planner stops scanning {@code document} once and
+     *       starts a nested loop of 77 index lookups returning 162,360 rows. Warm that is FASTER —
+     *       1,136 ms → <b>250 ms</b>, since the extra buffers are all hits and the old form burned CPU
+     *       filtering 294,713 rows. Cold it is slower: one run with 9,099 physical reads took
+     *       <b>5,543 ms</b> against ~1,180 ms for the old form, random index I/O against a sequential
+     *       scan.</li>
      * </ul>
      *
-     * <p>So: <b>never worse, much better when the grant is narrow.</b> Note which callers that leaves — 18
-     * of 25 staging back-office users hold no event or event-type grant at all, so most operators see no
-     * change from this. The ones who do are the narrowly-scoped operators, which is the right direction for
-     * a rule whose whole purpose is narrowing.
+     * <p><b>So not "never worse" — but the cold row is weaker than it looks, and I had the cache sizes
+     * wrong when I wrote it.</b> The new plan depends on {@code document} pages being resident, so the
+     * sizes decide it (measured 2026-11-29):
+     *
+     * <ul>
+     *   <li><b>staging</b> — {@code shared_buffers} 180 MB, {@code document} <b>151 MB</b>, {@code person}
+     *       17 MB. The two tables essentially FIT. So the one cold run above was most likely self-inflicted:
+     *       it came after an hour of repeated full scans of the same table, which is how its pages got
+     *       evicted in the first place.</li>
+     *   <li><b>production</b> — {@code shared_buffers} <b>1.84 GB</b>, {@code document} <b>1,471 MB</b>,
+     *       {@code person} 17 MB. It fits, with roughly 370 MB of headroom — but see below, because most of
+     *       what it is holding is not data.</li>
+     * </ul>
+     *
+     * <p><b>Production's {@code document} is ~10× staging's for the SAME ROWS, and it is bloat.</b> 290,886
+     * live rows in a <b>1,140 MB</b> heap plus 330 MB of indexes, against staging's 294,713 rows in 107 MB
+     * + 44 MB; TOAST is negligible on both (352 kB / 64 kB), so it is not free text the anonymiser strips.
+     * About 4,100 bytes per row against 380. Staging is lean because a dump restore rebuilds the table and
+     * its indexes compactly, so it shows what production's would be compacted.
+     *
+     * <p>Which cuts in this change's favour rather than against it: a sequential scan — what the OLD rule
+     * forces — reads ten times the pages on production, while the nested loop scales with MATCHING rows and
+     * not with table size. So the organisation case should look relatively BETTER there than the staging
+     * numbers above. An inference from the sizes, not a measurement, since production is not queried from
+     * here.
+     *
+     * <p>It also means the 370 MB of headroom above is illusory: compacted, the table and its indexes would
+     * be ~150 MB and leave the cache almost entirely free for everything else. Reported 2026-11-29 as a
+     * finding in its own right, separate from this rule.
+     *
+     * <p>The residual risk is therefore narrow: {@code Person} under an organisation-wide grant, if
+     * {@code document} is ever evicted under real cache pressure. It is also MOOT on production today,
+     * where {@code PersonReadScope} and {@code DocumentReadScope} both have an empty {@code ENFORCED_ROOTS}
+     * and this rule only serves the three chat roots, whose tables live in cache permanently. It becomes a
+     * live question the day Person/Document enforcement ships to production, and the fix then would be to
+     * let the rule's SHAPE follow the grant — which needs the scope token to carry it, since the
+     * compiled-SQL cache is keyed on (statement, token) and every back office shares {@code "backoffice"}.
+     *
+     * <p>Note also who is in which row: 18 of 25 staging back-office users hold no event or event-type
+     * grant at all, so the organisation row is the majority of operators and the event row is the minority.
      *
      * <p><b>And the win needs a custom plan.</b> Forced onto a generic plan, where the arrays are opaque
-     * parameters, both shapes hash-join the whole table and come out level (~80 ms each, measured). Equal at
-     * worst, then, never a regression — but do not expect the narrow-grant figures from a statement that has
-     * been executed enough times for Postgres to settle on a generic plan.
+     * parameters, both shapes hash-join the whole table and come out level (~80 ms each, measured). So do
+     * not expect the narrow-grant figures from a statement executed often enough for Postgres to settle on
+     * a generic plan.
      *
      * <p><b>Why an empty arm was not free.</b> One of the two arrays is empty for almost every caller — an
      * event grant binds {@code CALLER_GRANTED_ORGANIZATIONS} empty, an organisation grant binds
