@@ -6,6 +6,7 @@ import dev.webfx.stack.orm.datasourcemodel.service.DataSourceModelService;
 import dev.webfx.stack.orm.dql.sqlcompiler.ClientReadScope;
 import dev.webfx.stack.orm.expression.Expression;
 import dev.webfx.stack.session.state.ThreadLocalStateHolder;
+import one.modality.crm.shared.services.authn.ModalityGuestPrincipal;
 import one.modality.crm.shared.services.authn.ModalityUserPrincipal;
 
 import java.util.Map;
@@ -191,6 +192,21 @@ final class ChatReadScope implements ClientReadScope.Provider, ClientScopeToken.
      * statement shape — the fixed-set rule is what bounds that.
      */
     static final String UNRESTRICTED = "unrestricted";
+    /**
+     * A guest: admitted by a booking cart's link, holding no account and no person.
+     *
+     * <p><b>A token of its own because a guest is not a member with a null account</b>, which is what they
+     * were until 2026-11-29. {@link #MEMBER}'s rules bind {@code CALLER_ACCOUNT}; a guest's is null, so
+     * every member rule matched nothing and a guest read zero bookings — including the cart read that
+     * {@code NoPrincipalReadPolicy} deliberately keeps open for a caller with NO session at all. A guest
+     * was therefore worse off than an anonymous visitor. Measured: census 7r, and a staging session
+     * answering {@code count(1) from Document} with 0.
+     *
+     * <p><b>Adding this token alone would WIDEN a guest to everything</b>, because an entity with no rule
+     * under a token gets no predicate — the UNRESTRICTED behaviour. It is only safe beside the guest arm
+     * in {@code DocumentReadScope}, and the two must not be separated.
+     */
+    static final String GUEST = "guest";
 
     /** The member's own conversations, the hop moved inside a subquery so nothing navigates. */
     private static final String MY_CONVERSATIONS =
@@ -252,6 +268,10 @@ final class ChatReadScope implements ClientReadScope.Provider, ClientScopeToken.
     public Object tokenForCaller() {
         if (!(OBSERVING || enforcesAnything()) || !ThreadLocalStateHolder.isClientOrigin())
             return null;
+        // Checked BEFORE the member fall-through: a guest reaches that branch too (they are not
+        // back-office), and treating them as a member with a null account is the defect this fixes.
+        if (ThreadLocalStateHolder.getUserId() instanceof ModalityGuestPrincipal)
+            return GUEST; // the guest rule binds caller.cartUuid, which rides on the principal itself
         if (!ThreadLocalStateHolder.isEffectivelyBackoffice())
             return MEMBER; // the member rules bind caller.person, which is resolved per call, not cached
         // A back-office caller's rules bind CALLER_GRANTED_*, which come from a cache that can be
@@ -465,7 +485,14 @@ final class ChatReadScope implements ClientReadScope.Provider, ClientScopeToken.
         if (UNRESTRICTED.equals(scopeToken))
             return null; // a caller who may read anything gets no predicate at all
         boolean backoffice = BACKOFFICE.equals(scopeToken);
-        if (!backoffice && !MEMBER.equals(scopeToken))
+        // A GUEST is MEMBER-LIKE for every root below and differs only where a cart means something —
+        // Document and Person, which delegate and read the token themselves. Written this way on purpose:
+        // an unknown token returns null, null means NO PREDICATE, and no predicate is the UNRESTRICTED
+        // answer. So a new token that merely fell through here would hand a guest every conversation,
+        // message and person on the server. A guest was a member until 2026-11-29, so member-like is also
+        // provably no wider than what shipped.
+        boolean guest = GUEST.equals(scopeToken);
+        if (!backoffice && !guest && !MEMBER.equals(scopeToken))
             return null; // not a scope this provider knows
         String conversations = backoffice ? GRANTED_CONVERSATIONS : MY_CONVERSATIONS;
         switch (entityName) {

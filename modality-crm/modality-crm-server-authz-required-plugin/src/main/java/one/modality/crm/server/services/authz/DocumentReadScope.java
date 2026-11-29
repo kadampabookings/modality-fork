@@ -79,6 +79,48 @@ final class DocumentReadScope {
         "person in (select id from Person where " + PersonReadScope.MY_ACCOUNT_PEOPLE + ")";
 
     /**
+     * A guest reads the bookings of the ONE cart their link stands for — not every booking made under
+     * their email address.
+     *
+     * <p><b>Why not the address, which is the rule everyone proposes first.</b> A guest principal's email
+     * is whatever the booker typed; nothing verifies it. And
+     * {@code ModalityGuestAuthenticationGateway.authenticateWithCart} mints a guest from a cart uuid alone,
+     * which the booker's own browser holds from the moment they book. So an address-keyed rule is: book
+     * anything, type somebody else's address, sign in with your own cart uuid, and read every booking ever
+     * made under theirs — names, phones, passports, payment history — having received no mail at all. That
+     * is the escalation closed on 2026-09-25 (a BOOKING_ACCESS link deliberately resolves to no account,
+     * "even when one exists for its address") rebuilt one layer down, and worse, since it needs no link.
+     *
+     * <p>A cart covers several documents — a family booking is one cart — so this grants exactly what the
+     * cart page already shows and nothing beyond it. A guest with no cart binds null here and reads
+     * nothing, which is the intended answer for a LOGIN link to an address that has no account.
+     *
+     * <p>{@code cart.uuid} rather than the cart's id: it is what both sign-in paths hold without a further
+     * query, and adding an async lookup to a login path is where this system's subtler failures live. The
+     * join costs nothing at the volume measured — 20 guest cart reads in fourteen days of production.
+     *
+     * <p>Repeat guests lose nothing by this: {@code sendBookingAccessEmail} mails a {@code /cart/:cartUuid}
+     * link for EACH of their carts, to the address, so they reach all of their bookings one link at a time.
+     * What they do not get is every booking on one page in one session, and the designed answer for someone
+     * wanting that is an account — {@code GuestPersonLinker} attaches their person-less guest bookings on
+     * first sign-in.
+     * <p>A SUBQUERY rather than {@code cart.uuid}, which is a path — and a path in a scope condition is
+     * refused at both injection points, the same reason {@link #MY_ACCOUNT_BOOKINGS} and
+     * {@code ChatReadScope.GRANTED_EVENTS} are shaped this way.
+     *
+     * <p><b>The regrouping this used to claim immunity from was real, and it was on the other side.</b>
+     * The compiler parenthesises the rule it injects, so a rule with a top-level {@code or} is safe — but
+     * until 2026-11-29 it did NOT parenthesise the CALLER's own filter, so {@code A or B} plus
+     * {@code and (rule)} compiled to {@code A or (B and rule)} and any statement of the form
+     * {@code where <anything> or <anything>} read the whole table through any scope. Fixed in
+     * {@code ExpressionSqlCompiler.buildCommonSqlOrder}, pinned by {@code ClientReadScopeCheck}'s
+     * caller-filter cases. This rule was never the problem; the sentence that used to sit here would have
+     * stopped the next reader looking.
+     */
+    private static final String MY_CART_BOOKINGS =
+        "cart in (select id from Cart where uuid = CALLER_CART_UUID)";
+
+    /**
      * The rule for one entity under one scope, or null when this scope does not narrow it.
      *
      * <p>Package-private and taking strings for the same reason the others are: the check asserts the rules
@@ -91,6 +133,8 @@ final class DocumentReadScope {
             return MY_ACCOUNT_BOOKINGS;
         if (ChatReadScope.BACKOFFICE.equals(scopeToken))
             return ChatReadScope.GRANTED_EVENTS;
+        if (ChatReadScope.GUEST.equals(scopeToken))
+            return MY_CART_BOOKINGS;
         // UNRESTRICTED reads everything by design, and gets no predicate at all.
         return null;
     }

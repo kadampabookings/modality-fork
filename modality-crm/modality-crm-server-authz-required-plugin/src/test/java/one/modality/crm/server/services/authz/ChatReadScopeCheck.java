@@ -66,7 +66,8 @@ public class ChatReadScopeCheck {
         // some rows later, silently. So no rule mentions it.
         for (String entity : new String[] {"Conversation", "ChatMessage", "ChatMessageReaction",
                                            "ConversationParticipant", "ChatPresence"})
-            for (String scope : new String[] {ChatReadScope.MEMBER, ChatReadScope.BACKOFFICE}) {
+            for (String scope : new String[] {ChatReadScope.MEMBER, ChatReadScope.BACKOFFICE,
+                                              ChatReadScope.GUEST}) {
                 String rule = dql(entity, scope);
                 // The prohibition is on the SCOPED ROW's own organization column — conversation.
                 // organization_id, NULL on every production row — not on the word. The back-office arm
@@ -90,13 +91,53 @@ public class ChatReadScopeCheck {
         // column on purpose — it is the entire left-hand arm, and the 2026-11-29 measurement says it
         // carries 3,504 of org 151's people that no booking would reach.
         for (String entity : new String[] {"Person", "Document"})
-            for (String scope : new String[] {ChatReadScope.MEMBER, ChatReadScope.BACKOFFICE}) {
+            for (String scope : new String[] {ChatReadScope.MEMBER, ChatReadScope.BACKOFFICE,
+                                              ChatReadScope.GUEST}) {
                 String rule = dql(entity, scope);
                 // Non-null is part of the assertion: both roots now have a rule under both scopes, so a
                 // null here is a rule that has gone missing rather than a rule that has no paths.
                 check("a rule exists and takes no path (" + entity + "/" + scope + ")",
                       rule != null && !rule.matches(".*\\b[a-z][A-Za-z]*\\.[a-z].*"));
             }
+
+        // ── The guest arm (2026-11-29) ───────────────────────────────────────────────────────────────────
+        // A guest is admitted by a booking cart and holds no account and no person. The arm exists because
+        // treating them as a member with a null account emptied every one of their reads, including the
+        // cart read that a caller with NO session keeps.
+
+        // THE REGRESSION THIS LOOP EXISTS FOR, found while writing the arm: an unknown token returns null
+        // from conditionDql, null means no predicate, and no predicate is the UNRESTRICTED answer. Adding
+        // GUEST without routing it would therefore have handed a guest every row of every enforced root —
+        // the opposite of the change's purpose, and silent. Every enforced root must answer non-null.
+        for (String entity : new String[] {"Conversation", "ChatMessage", "ChatMessageReaction",
+                                           "Person", "Document"})
+            check("a guest gets a RULE, never a free pass (" + entity + ")",
+                  dql(entity, ChatReadScope.GUEST) != null);
+
+        // The two cart-keyed roots, asserted as text: these are the arm.
+        check("a guest's bookings are their cart's, not their address's",
+              "cart in (select id from Cart where uuid = CALLER_CART_UUID)",
+              dql("Document", ChatReadScope.GUEST));
+        check("and the people they may read hang off that same cart",
+              "id in (select person from Document where cart in (select id from Cart where uuid = CALLER_CART_UUID))",
+              dql("Person", ChatReadScope.GUEST));
+
+        // NEVER the email. The address on a guest principal is whatever the booker typed, and
+        // authenticateWithCart mints a guest from a cart uuid the booker's own browser already holds — so
+        // an address-keyed rule is "book anything, type someone else's address, read their history".
+        // Asserted as the absence of the term rather than as a comment, because the email rule is the one
+        // that reads naturally and keeps being proposed.
+        for (String entity : new String[] {"Person", "Document"})
+            check("no guest rule keys on the caller's address (" + entity + ")",
+                  !dql(entity, ChatReadScope.GUEST).contains("CALLER_EMAIL")
+                  && !dql(entity, ChatReadScope.GUEST).contains("person_email"));
+
+        // Member-like everywhere a cart means nothing, which is what makes the arm provably no wider than
+        // what shipped: a guest WAS a member until this arm existed.
+        for (String entity : new String[] {"Conversation", "ChatMessage", "ChatMessageReaction",
+                                           "ConversationParticipant", "ChatPresence"})
+            check("a guest is member-like outside the cart roots (" + entity + ")",
+                  dql(entity, ChatReadScope.MEMBER), dql(entity, ChatReadScope.GUEST));
 
         // ── Everything else is untouched ─────────────────────────────────────────────────────────────────
         check("an entity no scope owns still has no rule", dql("Organization", ChatReadScope.MEMBER) == null);

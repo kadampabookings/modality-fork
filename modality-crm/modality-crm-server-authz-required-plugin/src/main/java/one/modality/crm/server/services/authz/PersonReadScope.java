@@ -122,6 +122,26 @@ final class PersonReadScope {
      * bookings OF these people, and the two rules must not be allowed to drift apart into two different
      * answers to "who is on my account".
      */
+    /**
+     * The people on the bookings of the cart a guest was admitted for.
+     *
+     * <p><b>Needed, and not only for completeness.</b> Enforcement is per entity: {@code Person} is in
+     * {@link #ENFORCED_ROOTS}, so a token with no rule here gets NO predicate, which is the UNRESTRICTED
+     * answer — every person on the server. A guest arm that covered {@code Document} alone would have
+     * closed bookings and opened the people in them.
+     *
+     * <p>Expected to answer ZERO for most guests, and that is correct rather than a bug: a guest booking
+     * can be person-less — the magic-link gateway exists in part to attach "the person-less guest bookings
+     * made under this address" when a guest later signs in — so there is often no person row to read. It is
+     * written as the people on the cart rather than as an impossible predicate so that a guest whose
+     * booking DOES carry a person can still read that one.
+     *
+     * <p>Nested subqueries rather than {@code cart.uuid}: a path in a scope condition is refused at both
+     * injection points, so the hop to {@code Cart} goes inside a subquery like every other hop here.
+     */
+    static final String MY_CART_PEOPLE =
+        "id in (select person from Document where cart in (select id from Cart where uuid = CALLER_CART_UUID))";
+
     static final String MY_ACCOUNT_PEOPLE =
         "frontendAccount=CALLER_ACCOUNT"
         + " or accountPerson in (select id from Person where frontendAccount=CALLER_ACCOUNT)";
@@ -168,6 +188,8 @@ final class PersonReadScope {
             return null;
         if (ChatReadScope.MEMBER.equals(scopeToken))
             return MY_ACCOUNT_PEOPLE;
+        if (ChatReadScope.GUEST.equals(scopeToken))
+            return MY_CART_PEOPLE;
         if (ChatReadScope.BACKOFFICE.equals(scopeToken))
             return GRANTED_PEOPLE;
         // UNRESTRICTED reads everything by design, and gets no predicate at all.

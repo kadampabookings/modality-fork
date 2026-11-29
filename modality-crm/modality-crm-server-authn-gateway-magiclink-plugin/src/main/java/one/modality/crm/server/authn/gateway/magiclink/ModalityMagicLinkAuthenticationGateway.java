@@ -286,6 +286,32 @@ public final class ModalityMagicLinkAuthenticationGateway implements ServerAuthe
      *               to treat a clicked link and a typed code differently cannot if the token conflates
      *               them, and conflating them is not reversible once the tokens are minted.
      */
+    /** What GuestBookingAccess writes into requested_path; the only record of a link's cart. */
+    private static final String CART_PATH_PREFIX = "/cart/";
+
+    /**
+     * The cart a BOOKING_ACCESS link stands for, or null.
+     *
+     * <p>{@code magic_link} has no cart or document column; {@code GuestBookingAccess} records the cart by
+     * building the row's {@code requested_path} as {@code "/cart/" + state.cartUuid()}. This reads it back,
+     * and reads it strictly, because the value becomes an authorization input: only a BOOKING_ACCESS row,
+     * only the exact {@code /cart/} prefix, only a non-empty remainder with no further path segment or
+     * query. Anything else is null, and a guest with a null cart reads no bookings — the safe direction for
+     * a parse that cannot be certain.
+     *
+     * <p>Not a lookup: this runs inside the login path, and a cart resolved here would be another async hop
+     * on the seam where the "No handlers for address busCallService/client/…" failure already lives.
+     */
+    private static String cartUuidOfBookingAccessPath(MagicLink magicLink) {
+        if (magicLink == null || !magicLink.isBookingAccess())
+            return null;
+        String path = magicLink.getRequestedPath();
+        if (path == null || !path.startsWith(CART_PATH_PREFIX))
+            return null;
+        String uuid = path.substring(CART_PATH_PREFIX.length());
+        return uuid.isEmpty() || uuid.indexOf('/') >= 0 || uuid.indexOf('?') >= 0 ? null : uuid;
+    }
+
     private Future<String> authenticateWithMagicLink(String tokenOrVerificationCode, SessionMethod method) {
         String usageRunId = ThreadLocalStateHolder.getRunId();
         // Read on THIS thread, before the first async hop: ThreadLocalStateHolder is restored when the
@@ -319,7 +345,14 @@ public final class ModalityMagicLinkAuthenticationGateway implements ServerAuthe
                                     return null;
                                 });
                         } else {
-                            userId = new ModalityGuestPrincipal(magicLink.getEmail());
+                            // A guest, and their read scope is the cart their link stands for. The only
+                            // place that cart is recorded is requested_path, which createBookingAccessLink
+                            // fills with "/cart/" + cartUuid — there is no cart column on magic_link.
+                            // Parsed strictly, and null when it is not exactly that shape: a guest with no
+                            // cart reads no bookings, which is the safe direction. A LOGIN link to an
+                            // address with no account also lands here, has no cart, and gets null.
+                            userId = new ModalityGuestPrincipal(magicLink.getEmail(),
+                                    cartUuidOfBookingAccessPath(magicLink));
                         }
                         // 4) Pushing the userId to the magic link client which is identified by runId = usageRunId.
                         // Pushing the userId will cause a login, and subsequently a push of the authorizations.
