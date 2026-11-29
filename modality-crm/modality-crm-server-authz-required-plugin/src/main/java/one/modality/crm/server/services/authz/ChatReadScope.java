@@ -222,13 +222,64 @@ final class ChatReadScope implements ClientReadScope.Provider, ClientScopeToken.
      * and every chat read would have returned nothing. Measured before flipping, not after.
      *
      * <p>The organisation arm is a SUBQUERY rather than {@code event.organization}, which is a path, and a
-     * path in a scope condition is refused at both injection points. The two-armed shape is safe at both:
-     * each parenthesises what it injects, which is what stops {@code <caller's filter> and A or B} being read
-     * as {@code (<filter> and A) or B} — the defect {@code ClientReadScopeCheck} pins.
+     * path in a scope condition is refused at both injection points.
+     *
+     * <h4>ONE subquery, not two arms joined by {@code or} — and that is a performance rule, 2026-11-29</h4>
+     *
+     * <p>This was written as {@code event in CALLER_GRANTED_EVENTS or event in (select …)}. Both forms
+     * return the same rows — {@code document.event_id} and {@code conversation.event_id} are foreign keys to
+     * {@code event.id}, so neither can match an event that does not exist — but a top-level {@code or} on the
+     * SCOPED TABLE costs a full scan of it.
+     *
+     * <p>Postgres cannot use {@code document_event_id_idx} underneath a disjunction, so it plans a filter
+     * with a hashed SubPlan and reads every row. Moving the disjunction inside the subquery puts it on
+     * {@code event} instead — a few thousand rows, both columns indexed — and leaves the big table a plain
+     * {@code in (subquery)}, which it can plan as a semi-join over the foreign key.
+     *
+     * <p><b>WHICH CALLERS THIS HELPS, measured rather than assumed — and it is not all of them.</b> The
+     * semi-join only pays when the granted set is SELECTIVE. On staging, against 294,713 documents and
+     * 59,858 persons (buffers, because wall-clock on staging moves by an order of magnitude with load and
+     * parallel workers; every pair below was taken back to back):
+     *
+     * <ul>
+     *   <li><b>An event grant</b> ({@code CALLER_GRANTED_EVENTS} = one event, 467 documents) —
+     *       {@code Document} <b>1,609 → 34</b> buffers, {@code Person} <b>15,346 → 2,042</b>. This is the
+     *       case that motivated the change: 343 ms → 1 ms and 3,357 ms → 304 ms when staging was
+     *       responsive.</li>
+     *   <li><b>An organisation grant</b> (organisation 151, 783 events, 78,599 documents) —
+     *       {@code Document} <b>1,736 → 1,735</b> buffers. No gain, and no loss. The subquery returns 783
+     *       event ids, so most of the table is touched whichever way it is written and a scan is the right
+     *       plan. {@code Person} for organisation 1 is the same story: 25,367 rows either way.</li>
+     * </ul>
+     *
+     * <p>So: <b>never worse, much better when the grant is narrow.</b> Note which callers that leaves — 18
+     * of 25 staging back-office users hold no event or event-type grant at all, so most operators see no
+     * change from this. The ones who do are the narrowly-scoped operators, which is the right direction for
+     * a rule whose whole purpose is narrowing.
+     *
+     * <p><b>And the win needs a custom plan.</b> Forced onto a generic plan, where the arrays are opaque
+     * parameters, both shapes hash-join the whole table and come out level (~80 ms each, measured). Equal at
+     * worst, then, never a regression — but do not expect the narrow-grant figures from a statement that has
+     * been executed enough times for Postgres to settle on a generic plan.
+     *
+     * <p><b>Why an empty arm was not free.</b> One of the two arrays is empty for almost every caller — an
+     * event grant binds {@code CALLER_GRANTED_ORGANIZATIONS} empty, an organisation grant binds
+     * {@code CALLER_GRANTED_EVENTS} empty — and {@code col = ANY('{}')} is not folded away at plan time, so
+     * the dead arm still defeated the index.
+     *
+     * <p><b>Equivalence checked on real data, not only argued.</b> Both forms return identical counts for
+     * all three grant shapes on staging: an event grant (467 = 467), an organisation grant
+     * (78,599 = 78,599), and the two combined (9,737 = 9,737); {@code Person} for organisation 1 agrees at
+     * 25,367. The argument behind it is that {@code event_id} is a foreign key to {@code event.id}, so
+     * neither form can match an event that does not exist.
+     *
+     * <p><b>What this does NOT change.</b> The parentheses the injection points add are still load-bearing:
+     * they protect the CALLER's filter, which is the side an attacker writes, and that is pinned by
+     * {@code ClientReadScopeCheck} independently of whatever shape this rule has.
      */
     static final String GRANTED_EVENTS =
-        "event in CALLER_GRANTED_EVENTS"
-        + " or event in (select id from Event where organization in CALLER_GRANTED_ORGANIZATIONS)";
+        "event in (select id from Event where id in CALLER_GRANTED_EVENTS"
+        + " or organization in CALLER_GRANTED_ORGANIZATIONS)";
 
     /** The conversations of the events this caller is granted, by either kind of grant. */
     private static final String GRANTED_CONVERSATIONS =

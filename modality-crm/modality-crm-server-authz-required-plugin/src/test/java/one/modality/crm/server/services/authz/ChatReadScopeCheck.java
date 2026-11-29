@@ -47,8 +47,13 @@ public class ChatReadScopeCheck {
         // staging rows are organisation-wide and 18 of 25 users hold no event grant at all, so the granted-
         // events arm alone binds an empty array for most operators and returns nothing. Measured before the
         // flip, which is the only time it is worth measuring.
-        String grantedEvents = "event in CALLER_GRANTED_EVENTS"
-            + " or event in (select id from Event where organization in CALLER_GRANTED_ORGANIZATIONS)";
+        // ONE subquery rather than two arms joined by a top-level `or`, since 2026-11-29: the same rows,
+        // because event_id is a foreign key to event.id, but a disjunction on the SCOPED table defeats its
+        // index. For a NARROW grant that is Document 1,609 -> 34 buffers and Person 15,346 -> 2,042; for an
+        // organisation-wide one it is a wash (1,736 -> 1,735), since the subquery then returns hundreds of
+        // event ids. Equal at worst. The measurements are on ChatReadScope.GRANTED_EVENTS.
+        String grantedEvents = "event in (select id from Event where id in CALLER_GRANTED_EVENTS"
+            + " or organization in CALLER_GRANTED_ORGANIZATIONS)";
         check("a back office is bounded by its granted events OR its granted organisations",
               grantedEvents, dql("Conversation", ChatReadScope.BACKOFFICE));
         check("and its messages through those conversations",
@@ -76,7 +81,8 @@ public class ChatReadScopeCheck {
                 // subquery is removed first and nothing named organization may remain: this still fails the
                 // rule it was written to fail, and no longer fails the one that replaced it.
                 String outsideEventSubquery = rule == null ? "" : rule.replace(
-                    "(select id from Event where organization in CALLER_GRANTED_ORGANIZATIONS)", "");
+                    "(select id from Event where id in CALLER_GRANTED_EVENTS"
+                  + " or organization in CALLER_GRANTED_ORGANIZATIONS)", "");
                 check("no rule leans on the conversation's own organization (" + entity + "/" + scope + ")",
                       !outsideEventSubquery.contains("organization"));
                 // A path in a condition is refused at both injection points; a subquery is not. Every hop
@@ -209,7 +215,8 @@ public class ChatReadScopeCheck {
         // would see 20 of 25,367 and the screen would look broken rather than narrowed.
         check("and its booking arm expands organisations into events, or it matches nothing for an org grant",
               String.valueOf(dql("Person", ChatReadScope.BACKOFFICE))
-                  .contains("select id from Event where organization in CALLER_GRANTED_ORGANIZATIONS"));
+                  .contains("select id from Event where id in CALLER_GRANTED_EVENTS"
+                          + " or organization in CALLER_GRANTED_ORGANIZATIONS"));
         check("and a super admin gets no predicate for Person either",
               dql("Person", ChatReadScope.UNRESTRICTED) == null);
 
