@@ -51,17 +51,37 @@ import java.util.Set;
 final class DocumentReadScope {
 
     /**
-     * <b>Enforced on {@code staging} only.</b> {@code prod} must carry {@code Set.of()}, for the same
-     * reason {@link PersonReadScope#ENFORCED_ROOTS} does and with the same consequence: the deploys build
-     * from branches, so a divergent line here turns an ordinary staging → prod merge into a CONFLICT that
-     * somebody has to resolve on purpose. Resolve it by keeping {@code Set.of()} until the flip is a
-     * decision of its own.
+     * <b>Enforced on BOTH branches since 2026-11-30</b>, flipped with {@link PersonReadScope} and
+     * deliberately, as part of that decision rather than carried along by it.
      *
-     * <p>What is owed before that decision: a rehearsal of the four identities against this root the way
-     * {@code docs/security/person-read-rehearsal-runbook.md} prescribes for {@code Person}, and an answer
-     * for the front-office reads that navigate to a booking rather than rooting at it. Written for a
-     * demonstration of per-caller narrowing, which is a reason to have the rule and not a reason to
-     * enforce it in production.
+     * <p><b>The tripwire that protected {@code Person} could not protect this root, and the reason
+     * generalises.</b> {@code Person}'s line existed on both branches reading different values, so every
+     * merge down conflicted and somebody had to resolve it on purpose; that is what made its flip a
+     * decision. This file did not exist on the old {@code prod} branch at all, so the merge had NOTHING to
+     * disagree with and would have enforced this root silently inside an unrelated release. A line can
+     * only trip a merge if the receiving branch has a line. <b>So a new enforced root needs its assertion
+     * written on the receiving branch BEFORE the merge, not after</b> — which is the opposite of the
+     * instinct to add the file where the work is happening and merge it down when it is ready.
+     *
+     * <p><b>And the tripwire is now spent either way.</b> Both branches read {@code Set.of("Document")},
+     * so this line no longer conflicts and protects nothing. If either branch is ever narrowed again,
+     * re-diverge the line FIRST.
+     *
+     * <p><b>What the gate asked for, and what was done.</b> The four-identity rehearsal happened on
+     * staging on 2026-11-30 and is recorded in {@code docs/security/person-read-rehearsal-runbook.md}: the
+     * back-office arm through two real grants, every count equal to the database (467/450 for an event
+     * grant, 78,599/13,999 for an organisation-wide one, 0 for an event the caller holds no grant on,
+     * {@code unenforced-root} steady at 36). The guest arm — which the member arm would otherwise answer
+     * zero for, the gap written up in {@code docs/security/guest-read-scope-gap.md} — was built on
+     * 2026-11-29 and run against a real server on 2026-11-30, cart-keyed, through {@code scripts/kbs
+     * guest}.
+     *
+     * <p><b>Not established here:</b> the second half of what this gate originally asked for — an answer
+     * for front-office reads that NAVIGATE to a booking rather than rooting at it. {@code Person}'s own
+     * select-list finding of 2026-11-25 was measured and closed on 2026-11-30, and the same shape applies
+     * to this root unchanged (a select-list navigation outer-joins and NULLs its columns; {@code fk.id} is
+     * pruned and never scoped). Whether the equivalent front-office reads were walked for {@code Document}
+     * is not recorded anywhere this comment could find. Treat it as open until somebody says otherwise.
      */
     private static final Set<String> ENFORCED_ROOTS = Set.of("Document");
 
