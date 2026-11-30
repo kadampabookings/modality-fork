@@ -47,8 +47,13 @@ public class ChatReadScopeCheck {
         // staging rows are organisation-wide and 18 of 25 users hold no event grant at all, so the granted-
         // events arm alone binds an empty array for most operators and returns nothing. Measured before the
         // flip, which is the only time it is worth measuring.
-        String grantedEvents = "event in CALLER_GRANTED_EVENTS"
-            + " or event in (select id from Event where organization in CALLER_GRANTED_ORGANIZATIONS)";
+        // ONE subquery rather than two arms joined by a top-level `or`, since 2026-11-29: the same rows,
+        // because event_id is a foreign key to event.id, but a disjunction on the SCOPED table defeats its
+        // index. For a NARROW grant that is Document 1,609 -> 34 buffers and Person 15,346 -> 2,042; for an
+        // organisation-wide one it is a wash (1,736 -> 1,735), since the subquery then returns hundreds of
+        // event ids. Equal at worst. The measurements are on ChatReadScope.GRANTED_EVENTS.
+        String grantedEvents = "event in (select id from Event where id in CALLER_GRANTED_EVENTS"
+            + " or organization in CALLER_GRANTED_ORGANIZATIONS)";
         check("a back office is bounded by its granted events OR its granted organisations",
               grantedEvents, dql("Conversation", ChatReadScope.BACKOFFICE));
         check("and its messages through those conversations",
@@ -66,7 +71,8 @@ public class ChatReadScopeCheck {
         // some rows later, silently. So no rule mentions it.
         for (String entity : new String[] {"Conversation", "ChatMessage", "ChatMessageReaction",
                                            "ConversationParticipant", "ChatPresence"})
-            for (String scope : new String[] {ChatReadScope.MEMBER, ChatReadScope.BACKOFFICE}) {
+            for (String scope : new String[] {ChatReadScope.MEMBER, ChatReadScope.BACKOFFICE,
+                                              ChatReadScope.GUEST}) {
                 String rule = dql(entity, scope);
                 // The prohibition is on the SCOPED ROW's own organization column — conversation.
                 // organization_id, NULL on every production row — not on the word. The back-office arm
@@ -75,7 +81,8 @@ public class ChatReadScopeCheck {
                 // subquery is removed first and nothing named organization may remain: this still fails the
                 // rule it was written to fail, and no longer fails the one that replaced it.
                 String outsideEventSubquery = rule == null ? "" : rule.replace(
-                    "(select id from Event where organization in CALLER_GRANTED_ORGANIZATIONS)", "");
+                    "(select id from Event where id in CALLER_GRANTED_EVENTS"
+                  + " or organization in CALLER_GRANTED_ORGANIZATIONS)", "");
                 check("no rule leans on the conversation's own organization (" + entity + "/" + scope + ")",
                       !outsideEventSubquery.contains("organization"));
                 // A path in a condition is refused at both injection points; a subquery is not. Every hop
@@ -84,8 +91,62 @@ public class ChatReadScopeCheck {
                       rule == null || !rule.matches(".*\\b[a-z][A-Za-z]*\\.[a-z].*"));
             }
 
+        // Person and Document carry the same prohibition, in a loop of their own. The organisation rule
+        // above is about the CONVERSATION's own column and must not be applied to them: Person's
+        // back-office arm tests `organization in CALLER_GRANTED_ORGANIZATIONS` against Person's own
+        // column on purpose — it is the entire left-hand arm, and the 2026-11-29 measurement says it
+        // carries 3,504 of org 151's people that no booking would reach.
+        for (String entity : new String[] {"Person", "Document"})
+            for (String scope : new String[] {ChatReadScope.MEMBER, ChatReadScope.BACKOFFICE,
+                                              ChatReadScope.GUEST}) {
+                String rule = dql(entity, scope);
+                // Non-null is part of the assertion: both roots now have a rule under both scopes, so a
+                // null here is a rule that has gone missing rather than a rule that has no paths.
+                check("a rule exists and takes no path (" + entity + "/" + scope + ")",
+                      rule != null && !rule.matches(".*\\b[a-z][A-Za-z]*\\.[a-z].*"));
+            }
+
+        // ── The guest arm (2026-11-29) ───────────────────────────────────────────────────────────────────
+        // A guest is admitted by a booking cart and holds no account and no person. The arm exists because
+        // treating them as a member with a null account emptied every one of their reads, including the
+        // cart read that a caller with NO session keeps.
+
+        // THE REGRESSION THIS LOOP EXISTS FOR, found while writing the arm: an unknown token returns null
+        // from conditionDql, null means no predicate, and no predicate is the UNRESTRICTED answer. Adding
+        // GUEST without routing it would therefore have handed a guest every row of every enforced root —
+        // the opposite of the change's purpose, and silent. Every enforced root must answer non-null.
+        for (String entity : new String[] {"Conversation", "ChatMessage", "ChatMessageReaction",
+                                           "Person", "Document"})
+            check("a guest gets a RULE, never a free pass (" + entity + ")",
+                  dql(entity, ChatReadScope.GUEST) != null);
+
+        // The two cart-keyed roots, asserted as text: these are the arm.
+        check("a guest's bookings are their cart's, not their address's",
+              "cart in (select id from Cart where uuid = CALLER_CART_UUID)",
+              dql("Document", ChatReadScope.GUEST));
+        check("and the people they may read hang off that same cart",
+              "id in (select person from Document where cart in (select id from Cart where uuid = CALLER_CART_UUID))",
+              dql("Person", ChatReadScope.GUEST));
+
+        // NEVER the email. The address on a guest principal is whatever the booker typed, and
+        // authenticateWithCart mints a guest from a cart uuid the booker's own browser already holds — so
+        // an address-keyed rule is "book anything, type someone else's address, read their history".
+        // Asserted as the absence of the term rather than as a comment, because the email rule is the one
+        // that reads naturally and keeps being proposed.
+        for (String entity : new String[] {"Person", "Document"})
+            check("no guest rule keys on the caller's address (" + entity + ")",
+                  !dql(entity, ChatReadScope.GUEST).contains("CALLER_EMAIL")
+                  && !dql(entity, ChatReadScope.GUEST).contains("person_email"));
+
+        // Member-like everywhere a cart means nothing, which is what makes the arm provably no wider than
+        // what shipped: a guest WAS a member until this arm existed.
+        for (String entity : new String[] {"Conversation", "ChatMessage", "ChatMessageReaction",
+                                           "ConversationParticipant", "ChatPresence"})
+            check("a guest is member-like outside the cart roots (" + entity + ")",
+                  dql(entity, ChatReadScope.MEMBER), dql(entity, ChatReadScope.GUEST));
+
         // ── Everything else is untouched ─────────────────────────────────────────────────────────────────
-        check("an entity this does not scope has no rule", dql("Document", ChatReadScope.MEMBER) == null);
+        check("an entity no scope owns still has no rule", dql("Organization", ChatReadScope.MEMBER) == null);
         check("and an unknown scope scopes nothing, rather than guessing",
               dql("Conversation", "some.other.scope") == null);
         check("including a null one, which is what a server-origin read compiles under",
@@ -129,30 +190,64 @@ public class ChatReadScopeCheck {
         for (String entity : new String[] {"ConversationParticipant", "ChatPresence"})
             check("and a root outside the first flip is not (" + entity + ")",
                   !ChatReadScope.isEnforced(entity));
-        check("an entity this does not scope is not enforced either",
-              !ChatReadScope.isEnforced("Document"));
+        check("an entity no scope owns is not enforced either",
+              !ChatReadScope.isEnforced("Organization"));
 
-        // ── PERSON, phase 1: the member arm, REPORTED BUT NOT APPLIED ON THIS BRANCH ───────────────────
-        // The same tripwire as the chat roots above, inverted, because this is prod: PersonReadScope's
-        // ENFORCED_ROOTS is empty here and Set.of("Person") on staging. The assertion is kept rather than
-        // deleted so the two branches disagree on a LINE somebody must resolve, instead of agreeing by
-        // accident the next time staging is merged down. Flip both together or neither.
-        //
-        // The rule below is still asserted, and still passes: conditionDql returns it for a member
-        // whether or not the root is enforced, which is exactly what makes the census able to report
-        // WOULD SCOPE on production traffic before anything is narrowed.
-        check("Person is NOT enforced (prod - see PersonReadScope)",
-              !ChatReadScope.isEnforced("Person"));
-        check("a member reads the people on their own account",
-              "frontendAccount=CALLER_ACCOUNT"
-            + " or accountPerson in (select id from Person where frontendAccount=CALLER_ACCOUNT)",
-              dql("Person", ChatReadScope.MEMBER));
-        // Phase 2. Null here is what keeps enforcement - which is per ENTITY, not per token - from
-        // narrowing the back office in the same edit that narrows the front office.
-        check("but a back office reads Person unnarrowed, deliberately, until the arm is timed",
-              dql("Person", ChatReadScope.BACKOFFICE) == null);
+        // ── PERSON, both arms, and STAGING ONLY ────────────────────────────────────────────────────────
+        // The same tripwire as the chat roots above, for the same reason: it must be changed deliberately,
+        // never drift. This one carries a second condition the chat ones do not — it must not reach the
+        // prod branch while the 11,245 persons it reaches by neither arm are undecided (re-measured
+        // 2026-11-29; 11,235 on 2026-10-19, so the population is stable rather than shrinking).
+        check("Person is enforced (staging only - see PersonReadScope)",
+              ChatReadScope.isEnforced("Person"));
+        // TWO arms, and a third that was written on 2026-11-29 and withdrawn on 2026-11-30. The checks
+        // below pin its ABSENCE, because it reads as an obvious fix and will be proposed again: the
+        // /members page needs to know whether a link points at another account, and the shortest way to
+        // give it that is to let a member read the people their own rows are linked to. That grants the
+        // WHOLE person row -- passport, nationality, address, birthdate, none of which is on the read deny
+        // list -- for four display fields, through the ordinary invitation flow. A link is a grant over
+        // BOOKINGS in one direction; it says nothing about either party reading the other's record.
+        // The question is answered by a server endpoint instead. See PersonReadScope, "THE ARM THAT IS
+        // NOT HERE", and the security review of 2026-11-29.
+        String myAccountPeople = "frontendAccount=CALLER_ACCOUNT"
+            + " or accountPerson in (select id from Person where frontendAccount=CALLER_ACCOUNT)";
+        check("a member reads the people on their own account, and only those",
+              myAccountPeople, dql("Person", ChatReadScope.MEMBER));
+        // Asserted as a SHAPE rather than as the withdrawn text, so a rephrasing of the same idea fails
+        // too: no member rule may reach a person by following a link OUT of the caller's own rows.
+        for (String entity : new String[] {"Person", "Document"})
+            check("no member rule follows a link out of the caller's own rows (" + entity + ")",
+                  !String.valueOf(dql(entity, ChatReadScope.MEMBER)).contains("select accountPerson from"));
+        check("and the Document member rule is still exactly the two-armed account rule",
+              "person in (select id from Person where " + myAccountPeople + ")",
+              dql("Document", ChatReadScope.MEMBER));
+
+        // THE ARM THAT WOULD FAIL SILENTLY. Most production grants are organisation-wide, and such a grant
+        // binds CALLER_GRANTED_EVENTS EMPTY (confirmed by the 2026-11-25 production run). Written as
+        // "event in CALLER_GRANTED_EVENTS" alone, the booking arm matches nothing for exactly the callers
+        // it exists for: organisation 1 has 20 people by centre against 25,359 by booking, so its operator
+        // would see 20 of 25,367 and the screen would look broken rather than narrowed.
+        check("and its booking arm expands organisations into events, or it matches nothing for an org grant",
+              String.valueOf(dql("Person", ChatReadScope.BACKOFFICE))
+                  .contains("select id from Event where id in CALLER_GRANTED_EVENTS"
+                          + " or organization in CALLER_GRANTED_ORGANIZATIONS"));
         check("and a super admin gets no predicate for Person either",
               dql("Person", ChatReadScope.UNRESTRICTED) == null);
+
+        // ── DOCUMENT: a booking, scoped for the two callers that should not read all of them ────────────
+        // Until 2026-11-29 this root was in no read scope at all: a member, a centre operator and a
+        // platform super administrator each counted all 294,713, and document carries 56 denormalised
+        // person_ columns. Closing Person to a member never closed the copy of it living here.
+        check("Document is enforced (staging only - see DocumentReadScope)",
+              ChatReadScope.isEnforced("Document"));
+        check("a member reads the bookings of the people on their own account",
+              "person in (select id from Person where frontendAccount=CALLER_ACCOUNT"
+            + " or accountPerson in (select id from Person where frontendAccount=CALLER_ACCOUNT))",
+              dql("Document", ChatReadScope.MEMBER));
+        // Document.event is a foreign key on the row, so this needs no subquery over people and no
+        // exists: 49 ms for organisation 1 against 997 ms for the Person rule over the same grant.
+        check("a back office reads the bookings of its granted events",
+              grantedEvents, dql("Document", ChatReadScope.BACKOFFICE));
         // The line says which mode each root is in, so ONE census tells observing from enforcing per root.
         // With the first root flipped the two wordings appear side by side, which is the point: a census
         // that could only say "this deploy is enforcing" would say nothing about which of the five.
@@ -185,8 +280,9 @@ public class ChatReadScopeCheck {
                                            "ConversationParticipant", "ChatPresence"})
             check("an unrestricted caller gets no rule for " + entity,
                   dql(entity, ChatReadScope.UNRESTRICTED) == null);
-        check("and none for an entity this does not scope either",
-              dql("Document", ChatReadScope.UNRESTRICTED) == null);
+        check("nor for Person or Document, which other scopes own",
+              dql("Person", ChatReadScope.UNRESTRICTED) == null
+              && dql("Document", ChatReadScope.UNRESTRICTED) == null);
         check("the unrestricted token is its own scope, not a flag on another",
               !ChatReadScope.UNRESTRICTED.equals(ChatReadScope.BACKOFFICE)
               && !ChatReadScope.UNRESTRICTED.equals(ChatReadScope.MEMBER));
@@ -226,11 +322,15 @@ public class ChatReadScopeCheck {
         check("a super admin reading a chat root is REPORTED, not silently skipped",
               logged.size() == 1 && logged.get(0).contains("UNSCOPED READ of Conversation under unrestricted"));
         logged.clear();
-        ChatReadScope.INSTANCE.readScopeCondition("Document", ChatReadScope.UNRESTRICTED);
+        // Organization rather than Document: Document became a scoped root on 2026-11-29, so it is no
+        // longer an example of an entity nobody owns. The distinction this pins is still the same one —
+        // a root with a rule is reported even when the caller gets no predicate, a root with no rule
+        // anywhere is silent — and using a scoped root as the silent example would assert the opposite.
+        ChatReadScope.INSTANCE.readScopeCondition("Organization", ChatReadScope.UNRESTRICTED);
         check("but an entity this provider never scopes stays silent - otherwise every read in the system"
               + " would log", logged.isEmpty());
-        // THE WIDENED PROBE (25 Nov). Person's back-office arm is Phase 2, so a back office reads Person
-        // with no predicate. Before the widening only UNRESTRICTED was reported, so the only evidence of
+        // THE WIDENED PROBE (25 Nov), written when Person's back-office arm was Phase 2 and a back office
+        // read Person with no predicate. Before the widening only UNRESTRICTED was reported, so the only evidence of
         // that gap would have been an absence in 7e - and an absence is precisely what was misread on
         // 20 Nov, two paragraphs up. Pinned so the report cannot be narrowed back without failing here.
         logged.clear();

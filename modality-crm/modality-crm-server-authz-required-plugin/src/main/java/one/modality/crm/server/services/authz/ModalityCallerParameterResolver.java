@@ -3,10 +3,11 @@ package one.modality.crm.server.services.authz;
 import dev.webfx.platform.console.Console;
 import dev.webfx.stack.db.query.ServerCallerParameters;
 import dev.webfx.stack.session.state.ThreadLocalStateHolder;
+import one.modality.crm.shared.services.authn.ModalityGuestPrincipal;
 import one.modality.crm.shared.services.authn.ModalityUserPrincipal;
 
 /**
- * Answers {@code CALLER_PERSON}, {@code CALLER_ACCOUNT} and the caller's granted scope from the principal on
+ * Answers {@code CALLER_PERSON}, {@code CALLER_ACCOUNT}, {@code CALLER_CART_UUID} and the caller's granted scope from the principal on
  * the thread.
  *
  * <p>The framework compiles those terms to bound parameters and knows nothing about a person or an account,
@@ -43,6 +44,13 @@ public final class ModalityCallerParameterResolver implements ServerCallerParame
         switch (reservedName) {
             case "caller.person":  return ModalityUserPrincipal.getUserPersonId(userId);
             case "caller.account": return ModalityUserPrincipal.getUserAccountId(userId);
+            // A guest's cart, and null for every other caller — which is what the guest arm wants: the
+            // rule is only ever injected under the GUEST token, and a guest admitted without a cart
+            // (a LOGIN link to an address with no account) binds null and so reads no bookings.
+            // Deliberately NOT the UNAVAILABLE sentinel: that means "ask again, the lookup is warming",
+            // and there is no lookup here — the value is on the principal or there is none.
+            case "caller.cartUuid":
+                return userId instanceof ModalityGuestPrincipal guest ? guest.getCartUuid() : null;
             // The caller's READ SCOPE, flattened by CallerReadScope when their grants were computed. Looked up
             // and never computed here: this runs before the first async hop, so there is no query to await.
             case "caller.grantedEvents":

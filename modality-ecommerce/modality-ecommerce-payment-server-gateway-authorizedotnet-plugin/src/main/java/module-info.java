@@ -6,15 +6,11 @@
 module modality.ecommerce.payment.server.gateway.authorizedotnet.plugin {
 
     // Direct dependencies modules
-    requires anet.java.sdk;
     requires io.vertx.core;
     requires io.vertx.web;
-    requires jakarta.xml.bind;
+    requires io.vertx.web.client;
     requires modality.ecommerce.payment;
     requires modality.ecommerce.payment.server.gateway;
-    requires org.apache.httpcomponents.client5.httpclient5;
-    requires org.apache.log4j;
-    requires org.slf4j;
     requires webfx.platform.ast;
     requires webfx.platform.async;
     requires webfx.platform.boot;

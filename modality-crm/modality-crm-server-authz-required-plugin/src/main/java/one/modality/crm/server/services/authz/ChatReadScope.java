@@ -6,6 +6,7 @@ import dev.webfx.stack.orm.datasourcemodel.service.DataSourceModelService;
 import dev.webfx.stack.orm.dql.sqlcompiler.ClientReadScope;
 import dev.webfx.stack.orm.expression.Expression;
 import dev.webfx.stack.session.state.ThreadLocalStateHolder;
+import one.modality.crm.shared.services.authn.ModalityGuestPrincipal;
 import one.modality.crm.shared.services.authn.ModalityUserPrincipal;
 
 import java.util.Map;
@@ -140,12 +141,16 @@ final class ChatReadScope implements ClientReadScope.Provider, ClientScopeToken.
      * enforcement off. Entities this class does not own are delegated rather than re-registered.
      */
     static boolean isEnforced(String entityName) {
-        return ENFORCED_ROOTS.contains(entityName) || PersonReadScope.isEnforced(entityName);
+        return ENFORCED_ROOTS.contains(entityName)
+               || PersonReadScope.isEnforced(entityName)
+               || DocumentReadScope.isEnforced(entityName);
     }
 
     /** Any root enforced, here or in a delegate: what the token and the refusal seam derive from. */
     private static boolean enforcesAnything() {
-        return !ENFORCED_ROOTS.isEmpty() || PersonReadScope.enforcesAnything();
+        return !ENFORCED_ROOTS.isEmpty()
+               || PersonReadScope.enforcesAnything()
+               || DocumentReadScope.enforcesAnything();
     }
 
     /** True while any root is still only reported — kept for the checks and the boot line. */
@@ -187,6 +192,21 @@ final class ChatReadScope implements ClientReadScope.Provider, ClientScopeToken.
      * statement shape — the fixed-set rule is what bounds that.
      */
     static final String UNRESTRICTED = "unrestricted";
+    /**
+     * A guest: admitted by a booking cart's link, holding no account and no person.
+     *
+     * <p><b>A token of its own because a guest is not a member with a null account</b>, which is what they
+     * were until 2026-11-29. {@link #MEMBER}'s rules bind {@code CALLER_ACCOUNT}; a guest's is null, so
+     * every member rule matched nothing and a guest read zero bookings — including the cart read that
+     * {@code NoPrincipalReadPolicy} deliberately keeps open for a caller with NO session at all. A guest
+     * was therefore worse off than an anonymous visitor. Measured: census 7r, and a staging session
+     * answering {@code count(1) from Document} with 0.
+     *
+     * <p><b>Adding this token alone would WIDEN a guest to everything</b>, because an entity with no rule
+     * under a token gets no predicate — the UNRESTRICTED behaviour. It is only safe beside the guest arm
+     * in {@code DocumentReadScope}, and the two must not be separated.
+     */
+    static final String GUEST = "guest";
 
     /** The member's own conversations, the hop moved inside a subquery so nothing navigates. */
     private static final String MY_CONVERSATIONS =
@@ -202,13 +222,130 @@ final class ChatReadScope implements ClientReadScope.Provider, ClientScopeToken.
      * and every chat read would have returned nothing. Measured before flipping, not after.
      *
      * <p>The organisation arm is a SUBQUERY rather than {@code event.organization}, which is a path, and a
-     * path in a scope condition is refused at both injection points. The two-armed shape is safe at both:
-     * each parenthesises what it injects, which is what stops {@code <caller's filter> and A or B} being read
-     * as {@code (<filter> and A) or B} — the defect {@code ClientReadScopeCheck} pins.
+     * path in a scope condition is refused at both injection points.
+     *
+     * <h4>ONE subquery, not two arms joined by {@code or} — and that is a performance rule, 2026-11-29</h4>
+     *
+     * <p>This was written as {@code event in CALLER_GRANTED_EVENTS or event in (select …)}. Both forms
+     * return the same rows — {@code document.event_id} and {@code conversation.event_id} are foreign keys to
+     * {@code event.id}, so neither can match an event that does not exist — but a top-level {@code or} on the
+     * SCOPED TABLE costs a full scan of it.
+     *
+     * <p>Postgres cannot use {@code document_event_id_idx} underneath a disjunction, so it plans a filter
+     * with a hashed SubPlan and reads every row. Moving the disjunction inside the subquery puts it on
+     * {@code event} instead — a few thousand rows, both columns indexed — and leaves the big table a plain
+     * {@code in (subquery)}, which it can plan as a semi-join over the foreign key.
+     *
+     * <p><b>WHICH CALLERS THIS HELPS, re-measured 2026-11-29 after the deploy — and the first version of
+     * this javadoc was wrong about the second row.</b> It said an organisation grant was "no gain, and no
+     * loss", on a pair of numbers taken while the staging instance was throttling. On a healthy instance
+     * the organisation case is not a wash at all: it changes which PLAN Postgres picks, and the direction
+     * depends on what is in cache. Against 294,713 documents and 59,858 persons, each pair back to back in
+     * one session:
+     *
+     * <ul>
+     *   <li><b>An event grant</b> (one event, 467 documents) — {@code Document} <b>1,609 → 34</b> buffers,
+     *       343 ms → 1 ms. {@code Person} <b>15,346 → 2,040</b> buffers; measured through the SERVER after
+     *       deploy, with bound parameters, at <b>17.7 ms</b>. An unambiguous win, and the case that
+     *       motivated the change.</li>
+     *   <li><b>An organisation grant</b> — {@code Document} (org 151, 783 events) <b>1,893 → 1,735</b>
+     *       buffers, 400 ms → 226 ms, a small win. {@code Person} (org 1, 77 events) is the awkward one:
+     *       <b>15,378 → 41,754</b> buffers, because the planner stops scanning {@code document} once and
+     *       starts a nested loop of 77 index lookups returning 162,360 rows. Warm that is FASTER —
+     *       1,136 ms → <b>250 ms</b>, since the extra buffers are all hits and the old form burned CPU
+     *       filtering 294,713 rows. Cold it is slower: one run with 9,099 physical reads took
+     *       <b>5,543 ms</b> against ~1,180 ms for the old form, random index I/O against a sequential
+     *       scan.</li>
+     * </ul>
+     *
+     * <p><b>Re-measured live on staging 2026-11-30, and the figures above reproduce to the buffer.</b>
+     * Org 1, warm, old form run FIRST this time: old <b>15,377</b> buffers / 1,266 ms with the sequential
+     * scan, new <b>41,754</b> / <b>361 ms</b> with the nested loop. One detail decides how much the cold
+     * row matters: all 41,754 are {@code shared hit}, <b>zero reads</b>. The extra buffers cost nothing
+     * while the pages are resident, so the exposure is a cold cache, not the steady state.
+     *
+     * <p>A second organisation shape was added, because org 1 is not the only one: <b>org 151, 783
+     * events</b> — the grant a real staging operator holds, and the shape production mostly has
+     * ({@code event_id} and {@code event_type_id} both NULL). There the planner picks a hash join rather
+     * than a nested loop, the buffers are equal (14,776+646 against 14,809+614), and warm, interleaved,
+     * under {@code force_generic_plan}, the two forms are indistinguishable: new 181 / 212 / 212 / 218 ms
+     * against old 194 / 200 / 207 / 230 ms. Counts: {@code Document} 78,599 and {@code Person} 13,999,
+     * both equal to the database.
+     *
+     * <p><b>A warning for whoever measures this next, because it cost an hour and a false alarm.</b> Run
+     * the two forms ALTERNATELY. Both plans read the same {@code document} pages, so whichever form goes
+     * first pays the I/O and the second one reads it back from cache. Measured new-then-old, the new form
+     * looks 7.5× slower — <b>7,488 ms against 988 ms</b>. Measured old-then-new on the same data minutes
+     * later, the gap reverses exactly — <b>878 ms against 158 ms</b>. Neither pair says anything about the
+     * forms; only the interleaved run does. The same trap wears a second hat through the SERVER: the
+     * {@code persons-in-my-centres} probe answered in 14.2 s and then 22.7 s when run minutes after a
+     * deploy cut over, and in <b>1.25 s</b> once the instance had settled. A number taken during a
+     * restart measures the restart.
+     *
+     * <p><b>So not "never worse" — but the cold row is weaker than it looks, and I had the cache sizes
+     * wrong when I wrote it.</b> The new plan depends on {@code document} pages being resident, so the
+     * sizes decide it (measured 2026-11-29):
+     *
+     * <ul>
+     *   <li><b>staging</b> — {@code shared_buffers} 180 MB, {@code document} <b>151 MB</b>, {@code person}
+     *       17 MB. The two tables essentially FIT. So the one cold run above was most likely self-inflicted:
+     *       it came after an hour of repeated full scans of the same table, which is how its pages got
+     *       evicted in the first place.</li>
+     *   <li><b>production</b> — {@code shared_buffers} <b>1.84 GB</b>, {@code document} <b>1,471 MB</b>,
+     *       {@code person} 17 MB. It fits, with roughly 370 MB of headroom — but see below, because most of
+     *       what it is holding is not data.</li>
+     * </ul>
+     *
+     * <p><b>Production's {@code document} is ~10× staging's for the SAME ROWS, and it is bloat.</b> 290,886
+     * live rows in a <b>1,140 MB</b> heap plus 330 MB of indexes, against staging's 294,713 rows in 107 MB
+     * + 44 MB; TOAST is negligible on both (352 kB / 64 kB), so it is not free text the anonymiser strips.
+     * About 4,100 bytes per row against 380. Staging is lean because a dump restore rebuilds the table and
+     * its indexes compactly, so it shows what production's would be compacted.
+     *
+     * <p>Which cuts in this change's favour rather than against it: a sequential scan — what the OLD rule
+     * forces — reads ten times the pages on production, while the nested loop scales with MATCHING rows and
+     * not with table size. So the organisation case should look relatively BETTER there than the staging
+     * numbers above. An inference from the sizes, not a measurement, since production is not queried from
+     * here.
+     *
+     * <p>It also means the 370 MB of headroom above is illusory: compacted, the table and its indexes would
+     * be ~150 MB and leave the cache almost entirely free for everything else. Reported 2026-11-29 as a
+     * finding in its own right, separate from this rule.
+     *
+     * <p>The residual risk is therefore narrow: {@code Person} under an organisation-wide grant, if
+     * {@code document} is ever evicted under real cache pressure. It is also MOOT on production today,
+     * where {@code PersonReadScope} and {@code DocumentReadScope} both have an empty {@code ENFORCED_ROOTS}
+     * and this rule only serves the three chat roots, whose tables live in cache permanently. It becomes a
+     * live question the day Person/Document enforcement ships to production, and the fix then would be to
+     * let the rule's SHAPE follow the grant — which needs the scope token to carry it, since the
+     * compiled-SQL cache is keyed on (statement, token) and every back office shares {@code "backoffice"}.
+     *
+     * <p>Note also who is in which row: 18 of 25 staging back-office users hold no event or event-type
+     * grant at all, so the organisation row is the majority of operators and the event row is the minority.
+     *
+     * <p><b>And the win needs a custom plan.</b> Forced onto a generic plan, where the arrays are opaque
+     * parameters, both shapes hash-join the whole table and come out level (~80 ms each, measured). So do
+     * not expect the narrow-grant figures from a statement executed often enough for Postgres to settle on
+     * a generic plan.
+     *
+     * <p><b>Why an empty arm was not free.</b> One of the two arrays is empty for almost every caller — an
+     * event grant binds {@code CALLER_GRANTED_ORGANIZATIONS} empty, an organisation grant binds
+     * {@code CALLER_GRANTED_EVENTS} empty — and {@code col = ANY('{}')} is not folded away at plan time, so
+     * the dead arm still defeated the index.
+     *
+     * <p><b>Equivalence checked on real data, not only argued.</b> Both forms return identical counts for
+     * all three grant shapes on staging: an event grant (467 = 467), an organisation grant
+     * (78,599 = 78,599), and the two combined (9,737 = 9,737); {@code Person} for organisation 1 agrees at
+     * 25,367. The argument behind it is that {@code event_id} is a foreign key to {@code event.id}, so
+     * neither form can match an event that does not exist.
+     *
+     * <p><b>What this does NOT change.</b> The parentheses the injection points add are still load-bearing:
+     * they protect the CALLER's filter, which is the side an attacker writes, and that is pinned by
+     * {@code ClientReadScopeCheck} independently of whatever shape this rule has.
      */
-    private static final String GRANTED_EVENTS =
-        "event in CALLER_GRANTED_EVENTS"
-        + " or event in (select id from Event where organization in CALLER_GRANTED_ORGANIZATIONS)";
+    static final String GRANTED_EVENTS =
+        "event in (select id from Event where id in CALLER_GRANTED_EVENTS"
+        + " or organization in CALLER_GRANTED_ORGANIZATIONS)";
 
     /** The conversations of the events this caller is granted, by either kind of grant. */
     private static final String GRANTED_CONVERSATIONS =
@@ -248,6 +385,10 @@ final class ChatReadScope implements ClientReadScope.Provider, ClientScopeToken.
     public Object tokenForCaller() {
         if (!(OBSERVING || enforcesAnything()) || !ThreadLocalStateHolder.isClientOrigin())
             return null;
+        // Checked BEFORE the member fall-through: a guest reaches that branch too (they are not
+        // back-office), and treating them as a member with a null account is the defect this fixes.
+        if (ThreadLocalStateHolder.getUserId() instanceof ModalityGuestPrincipal)
+            return GUEST; // the guest rule binds caller.cartUuid, which rides on the principal itself
         if (!ThreadLocalStateHolder.isEffectivelyBackoffice())
             return MEMBER; // the member rules bind caller.person, which is resolved per call, not cached
         // A back-office caller's rules bind CALLER_GRANTED_*, which come from a cache that can be
@@ -461,7 +602,14 @@ final class ChatReadScope implements ClientReadScope.Provider, ClientScopeToken.
         if (UNRESTRICTED.equals(scopeToken))
             return null; // a caller who may read anything gets no predicate at all
         boolean backoffice = BACKOFFICE.equals(scopeToken);
-        if (!backoffice && !MEMBER.equals(scopeToken))
+        // A GUEST is MEMBER-LIKE for every root below and differs only where a cart means something —
+        // Document and Person, which delegate and read the token themselves. Written this way on purpose:
+        // an unknown token returns null, null means NO PREDICATE, and no predicate is the UNRESTRICTED
+        // answer. So a new token that merely fell through here would hand a guest every conversation,
+        // message and person on the server. A guest was a member until 2026-11-29, so member-like is also
+        // provably no wider than what shipped.
+        boolean guest = GUEST.equals(scopeToken);
+        if (!backoffice && !guest && !MEMBER.equals(scopeToken))
             return null; // not a scope this provider knows
         String conversations = backoffice ? GRANTED_CONVERSATIONS : MY_CONVERSATIONS;
         switch (entityName) {
@@ -481,6 +629,11 @@ final class ChatReadScope implements ClientReadScope.Provider, ClientScopeToken.
                 // The front office reads agents' presence to show who is online, and nothing else needs a
                 // viewer's last-seen: a per-person last-seen readable by any member is a tracker.
                 return backoffice ? GRANTED_EVENTS : "agent";
+            case "Document":
+                // Delegated like Person, and for the same reason: one registered provider, several owners
+                // of rules. Named explicitly rather than chained into the default so that two delegates
+                // can never both answer for one entity without somebody editing this line.
+                return DocumentReadScope.conditionDql(entityName, scopeToken);
             default:
                 // Not a chat root: the entities this provider does not own, delegated rather than
                 // registered separately. See isEnforced above for why a second provider is not an option.

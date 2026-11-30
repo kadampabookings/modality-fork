@@ -26,6 +26,7 @@ import one.modality.base.shared.entities.MagicLinkType;
 import one.modality.base.shared.entities.Person;
 import one.modality.base.shared.util.ActivityHashUtil;
 import one.modality.crm.server.authn.gateway.shared.AccountSignInRestrictionStore;
+import one.modality.crm.server.authn.gateway.shared.BackofficeLogins;
 import one.modality.crm.server.authn.gateway.shared.CallerRateLimit;
 import one.modality.crm.server.authn.gateway.shared.GuestPersonLinker;
 import one.modality.base.server.mail.LocalizedMailTemplate;
@@ -188,9 +189,15 @@ public final class ModalityMagicLinkAuthenticationGateway implements ServerAuthe
                 .formatted(ModalityAuthenticationI18nKeys.AuthnMagicLinkRateLimitedError));
         // Pick up the user's chosen UI language so the recovery email matches what they saw on the login page.
         String lang = Strings.toSafeString(request.getLanguage());
-        return RecoveryAddressResolver.accountUsernameFor(request.getEmail(), dataSourceModel)
+        // Read on the caller's thread, like the run id: a back-office login is only ever resolved for the back office
+        boolean backoffice = ThreadLocalStateHolder.isBackoffice();
+        return RecoveryAddressResolver.accountUsernameFor(request.getEmail(), backoffice, dataSourceModel)
             .compose(accountUsername -> {
                     boolean unknown = accountUsername == null;
+                    // An unknown LOGIN (V0187) gets no "Unknown account" mail: a login is not an address, so there
+                    // is nobody to write to. The caller's reply is the same as for any other request.
+                    if (unknown && BackofficeLogins.isLogin(BackofficeLogins.canonical(request.getEmail())))
+                        return Future.<Void>succeededFuture();
                     // Known: the mail goes to the account's own address, which is not always the one typed — see
                     // RecoveryAddressResolver for the household case. Unknown: the "Unknown account" mail goes to
                     // the address typed, as it always has. The caller is told neither.
@@ -286,6 +293,32 @@ public final class ModalityMagicLinkAuthenticationGateway implements ServerAuthe
      *               to treat a clicked link and a typed code differently cannot if the token conflates
      *               them, and conflating them is not reversible once the tokens are minted.
      */
+    /** What GuestBookingAccess writes into requested_path; the only record of a link's cart. */
+    private static final String CART_PATH_PREFIX = "/cart/";
+
+    /**
+     * The cart a BOOKING_ACCESS link stands for, or null.
+     *
+     * <p>{@code magic_link} has no cart or document column; {@code GuestBookingAccess} records the cart by
+     * building the row's {@code requested_path} as {@code "/cart/" + state.cartUuid()}. This reads it back,
+     * and reads it strictly, because the value becomes an authorization input: only a BOOKING_ACCESS row,
+     * only the exact {@code /cart/} prefix, only a non-empty remainder with no further path segment or
+     * query. Anything else is null, and a guest with a null cart reads no bookings — the safe direction for
+     * a parse that cannot be certain.
+     *
+     * <p>Not a lookup: this runs inside the login path, and a cart resolved here would be another async hop
+     * on the seam where the "No handlers for address busCallService/client/…" failure already lives.
+     */
+    private static String cartUuidOfBookingAccessPath(MagicLink magicLink) {
+        if (magicLink == null || !magicLink.isBookingAccess())
+            return null;
+        String path = magicLink.getRequestedPath();
+        if (path == null || !path.startsWith(CART_PATH_PREFIX))
+            return null;
+        String uuid = path.substring(CART_PATH_PREFIX.length());
+        return uuid.isEmpty() || uuid.indexOf('/') >= 0 || uuid.indexOf('?') >= 0 ? null : uuid;
+    }
+
     private Future<String> authenticateWithMagicLink(String tokenOrVerificationCode, SessionMethod method) {
         String usageRunId = ThreadLocalStateHolder.getRunId();
         // Read on THIS thread, before the first async hop: ThreadLocalStateHolder is restored when the
@@ -303,7 +336,19 @@ public final class ModalityMagicLinkAuthenticationGateway implements ServerAuthe
                         // 3) Preparing the userId = ModalityUserPrincipal for registered users, ModalityGuestPrincipal for unregistered users
                         Object userId;
                         Future<Void> guestBookingsAttached = Future.succeededFuture();
-                        if (userPerson != null) {
+                        // The account the link opens is named by oldEmail when it has one (an email-change link: email
+                        // is then the NEW address), as loadUserPersonFromMagicLink resolves it
+                        String accountKey = magicLink.getOldEmail() != null ? magicLink.getOldEmail() : magicLink.getEmail();
+                        if (userPerson != null && BackofficeLogins.isLogin(accountKey)) {
+                            // A back-office login account (V0187): back office only, and its login is not an
+                            // address, so no guest record is linked by it. The front office never mails such a
+                            // code (RecoveryAddressResolver), so reaching here from it means a code typed into
+                            // the wrong app — refused as unrecognised, like any other code that is not this app's.
+                            if (!backofficeSession)
+                                return Future.failedFuture("[%s] Magic link token not found".formatted(ModalityAuthenticationI18nKeys.LoginLinkUnrecognisedError));
+                            Object accountId = userPerson.getForeignEntity("frontendAccount").getPrimaryKey();
+                            userId = new ModalityUserPrincipal(userPerson.getPrimaryKey(), accountId);
+                        } else if (userPerson != null) {
                             Object accountId = userPerson.getForeignEntity("frontendAccount").getPrimaryKey();
                             userId = new ModalityUserPrincipal(userPerson.getPrimaryKey(), accountId);
                             // Link any guest Person records with the same email. Fire-and-forget.
@@ -319,7 +364,14 @@ public final class ModalityMagicLinkAuthenticationGateway implements ServerAuthe
                                     return null;
                                 });
                         } else {
-                            userId = new ModalityGuestPrincipal(magicLink.getEmail());
+                            // A guest, and their read scope is the cart their link stands for. The only
+                            // place that cart is recorded is requested_path, which createBookingAccessLink
+                            // fills with "/cart/" + cartUuid — there is no cart column on magic_link.
+                            // Parsed strictly, and null when it is not exactly that shape: a guest with no
+                            // cart reads no bookings, which is the safe direction. A LOGIN link to an
+                            // address with no account also lands here, has no cart, and gets null.
+                            userId = new ModalityGuestPrincipal(magicLink.getEmail(),
+                                    cartUuidOfBookingAccessPath(magicLink));
                         }
                         // 4) Pushing the userId to the magic link client which is identified by runId = usageRunId.
                         // Pushing the userId will cause a login, and subsequently a push of the authorizations.
@@ -407,10 +459,13 @@ public final class ModalityMagicLinkAuthenticationGateway implements ServerAuthe
         SecondFactorPolicy policy = SecondFactorPolicy.get();
         if (!backofficeSession || !(userId instanceof ModalityUserPrincipal principal) || !policy.asksForFactor(true))
             return Future.succeededFuture(SessionAudience.ofBackofficeFlag(backofficeSession));
-        if (policy.isSetupFirst())
-            return Future.succeededFuture(recoveryOnly(principal));
-        return SecondFactorAccess.approvedFactorCount(principal.getUserAccountId())
-            .map(count -> count != null && count > 0 ? recoveryOnly(principal) : SessionAudience.BACK_OFFICE)
+        // Past the account's deadline under `required`, an emailed sign-in is always recovery-only; before it (the grace
+        // period, David 2026-11-30) it is treated as under `optional`: an account holding a factor is narrowed
+        Future<Boolean> setupFirst = SecondFactorAccess.isSetupFirstFor(principal.getUserAccountId());
+        return setupFirst.compose(pastDeadline -> Boolean.TRUE.equals(pastDeadline)
+                ? Future.succeededFuture(recoveryOnly(principal))
+                : SecondFactorAccess.approvedFactorCount(principal.getUserAccountId())
+                    .map(count -> count != null && count > 0 ? recoveryOnly(principal) : SessionAudience.BACK_OFFICE))
             .otherwise(e -> recoveryOnly(principal));
     }
 

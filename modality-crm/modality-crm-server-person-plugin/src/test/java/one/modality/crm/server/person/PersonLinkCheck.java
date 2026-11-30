@@ -213,6 +213,42 @@ public class PersonLinkCheck {
         check("and the caller's own account is excluded, as the page's own query excludes it",
             managerOwners.contains("and frontend_account_id <> $2"));
 
+        // --- the /members Authorized badge, the fifth read the scope closed ---
+        // The page asked this itself, by selecting accountPerson.(…,frontendAccount) and comparing the
+        // two accounts. Under the scope that target matches no arm, the select-list navigation outer-
+        // joins it to NULL while accountPerson.id survives the fk prune, and the classifier then reads
+        // the pair as "not linked" -- HIDING a live authorisation on the screen that exists to show it
+        // and let the member revoke it. The read-scope arm that would have fixed it was withdrawn:
+        // it granted the whole person row (passport, address, birthdate) for four display fields, and
+        // it inverted the relationship -- a link grants BOOKINGS one way, never the other party's
+        // record. See PersonReadScope, "THE ARM THAT IS NOT HERE".
+        check("AuthorizedMemberLinksEndpoint IS registered",
+            services.contains("AuthorizedMemberLinksEndpoint"));
+        String memberLinks = AccountOwnerCheck.readSource(
+            "modality-fork/modality-crm/modality-crm-server-person-plugin/src/main/java/"
+            + "one/modality/crm/server/person/AuthorizedMemberLinksEndpoint.java");
+        check("it is behind the fenced door",
+            memberLinks.contains("MemberSessionGuard.whenCallerIsVerifiedMember"));
+        // THE REPLY NAMES ONLY THE CALLER'S OWN ROWS. Every condition on m is their account's, so the
+        // ids coming back are rows the read scope's first arm already permits. Nothing about the person
+        // on the other side -- id, name, address, account -- crosses the wire.
+        check("every row it names is on the caller's own account",
+            memberLinks.contains("m.frontend_account_id = $1")
+            && memberLinks.contains("m.owner = false and m.removed = false"));
+        check("and the test is that the link leaves that account",
+            memberLinks.contains("t.frontend_account_id <> $1"));
+        // UNLIKE its sibling below, this one's derived input CANNOT be chosen: account_person_id is on
+        // ClientWriteSecrets' deny list and only four server rules write it, all requiring the other
+        // party to act. So there is no membership oracle here and nothing to meter.
+        check("it keys on the link, which a client cannot write, not on an address a client can",
+            memberLinks.contains("t.id = m.account_person_id")
+            && !memberLinks.contains("m.email"));
+        // Revoked links stay IN: a withdrawn link is still a link, the page badges it, and the caller
+        // reads accountPersonRevokedDate on their own row. Excluding them would re-create the defect
+        // for exactly those rows.
+        check("revoked links are not filtered out",
+            !memberLinks.contains("account_person_revoked_date"));
+
         // --- the booking form's NEEDS_VALIDATION badge, the fourth read the scope closed ---
         // Found during review of the three above, in shared/ rather than frontoffice/, and it had
         // failed SILENTLY: zero rows reads exactly like "nobody here has their own account", so the

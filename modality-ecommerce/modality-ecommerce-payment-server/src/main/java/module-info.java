@@ -12,7 +12,9 @@ module modality.ecommerce.payment.server {
     requires modality.ecommerce.payment;
     requires modality.ecommerce.payment.server.gateway;
     requires webfx.platform.async;
+    requires webfx.platform.boot;
     requires webfx.platform.console;
+    requires webfx.platform.scheduler;
     requires webfx.platform.service;
     requires webfx.platform.util;
     requires webfx.stack.orm.datasourcemodel.service;
@@ -27,6 +29,7 @@ module modality.ecommerce.payment.server {
     uses one.modality.ecommerce.payment.server.gateway.PaymentGateway;
 
     // Provided services
+    provides dev.webfx.platform.boot.spi.ApplicationJob with one.modality.ecommerce.payment.spi.impl.server.UnknownPaymentOutcomeJob;
     provides one.modality.ecommerce.payment.spi.PaymentServiceProvider with one.modality.ecommerce.payment.spi.impl.server.ServerPaymentServiceProvider;
 
 }

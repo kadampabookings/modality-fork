@@ -97,9 +97,43 @@ public class TotpCheck {
             java.util.Arrays.equals(RFC_SEED, Totp.base32Decode("gezdgnbvgy3tqojq-gezdgnbvgy3tqojq=")));
         check("a character outside the alphabet is refused", Totp.base32Decode("GEZD!NBV") == null);
 
+        System.out.println("the Sign-in security roster gives each account its own set-up-by day:");
+        java.time.LocalDate today = java.time.LocalDate.now();
+        one.modality.crm.server.authn.gateway.shared.SecondFactorPolicy required = policy("required", today.minusDays(5), 14);
+        dev.webfx.platform.ast.AstObject oldStaff = rosterDeadline(required, null);
+        check("an account from before V0187 is due on the set-up date", today.minusDays(5).toString().equals(oldStaff.getString("setUpBy")));
+        check("...which has passed: overdue", Boolean.TRUE.equals(oldStaff.get("pastSetUpBy")));
+        dev.webfx.platform.ast.AstObject newStaff = rosterDeadline(required, today.minusDays(3).toString());
+        check("staff created after the date are due their grace days after creation",
+            today.plusDays(11).toString().equals(newStaff.getString("setUpBy")));
+        check("...so they are not overdue yet, although the set-up date has passed", Boolean.FALSE.equals(newStaff.get("pastSetUpBy")));
+        check("an unreadable creation day counts as unknown (the earliest deadline, as sign-in does)",
+            Boolean.TRUE.equals(rosterDeadline(required, "not-a-day").get("pastSetUpBy")));
+        dev.webfx.platform.ast.AstObject optional = rosterDeadline(policy("optional", null, 14), today.toString());
+        check("without `required` no deadline is given", optional.get("setUpBy") == null && optional.get("pastSetUpBy") == null);
+
         System.out.println(pass + " passed, " + fail + " failed");
         if (fail > 0)
             System.exit(1);
+    }
+
+    static dev.webfx.platform.ast.AstObject rosterDeadline(
+            one.modality.crm.server.authn.gateway.shared.SecondFactorPolicy policy, String creationDay) {
+        dev.webfx.platform.ast.AstObject person = dev.webfx.platform.ast.AST.createObject();
+        SignInSecurityBoard.setDeadline(person, policy, creationDay);
+        return person;
+    }
+
+    // SecondFactorPolicy.of is package-private to the shared module: reached by reflection, for this check only
+    static one.modality.crm.server.authn.gateway.shared.SecondFactorPolicy policy(String mode, java.time.LocalDate from, int graceDays) {
+        try {
+            java.lang.reflect.Method of = one.modality.crm.server.authn.gateway.shared.SecondFactorPolicy.class
+                .getDeclaredMethod("of", String.class, java.time.LocalDate.class, int.class);
+            of.setAccessible(true);
+            return (one.modality.crm.server.authn.gateway.shared.SecondFactorPolicy) of.invoke(null, mode, from, graceDays);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     static boolean roundTrips(byte[] value) {

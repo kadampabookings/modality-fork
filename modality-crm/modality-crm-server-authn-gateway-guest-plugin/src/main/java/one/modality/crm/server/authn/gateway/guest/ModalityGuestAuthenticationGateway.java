@@ -166,7 +166,13 @@ public final class ModalityGuestAuthenticationGateway implements ServerAuthentic
                     return MagicLinkService.loadMagicLinkFromTokenOrVerificationCode(
                             magicLink.getToken(), true, dataSourceModel)
                         .compose(validMagicLink -> {
-                            ModalityGuestPrincipal guestPrincipal = new ModalityGuestPrincipal(validMagicLink.getEmail());
+                            // The cart this guest is admitted FOR, and the whole of what they may read
+                            // (DocumentReadScope's guest arm). Taken from the uuid this method just
+                            // resolved to a real cart with a valid link — never from the caller's message
+                            // — and carried from here into the signed identity token by the principal's
+                            // serial codec.
+                            ModalityGuestPrincipal guestPrincipal =
+                                    new ModalityGuestPrincipal(validMagicLink.getEmail(), cartUuid);
                             // Mints, rather than merely asserting the principal: the cart uuid and its magic link
                             // have just been validated, so this IS a credential check, and a guest reaching the
                             // cart page is exactly as much in need of a proven identity as a logged-in user.

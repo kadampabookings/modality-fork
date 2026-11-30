@@ -12,9 +12,12 @@ import dev.webfx.stack.session.token.RevokedFamilies;
 import dev.webfx.stack.session.token.SessionFamilyStore;
 import one.modality.crm.server.authn.gateway.shared.AccountSignInRestrictionStore;
 import one.modality.crm.server.authn.gateway.shared.SecondFactorAccess;
+import one.modality.crm.server.authn.gateway.shared.SecondFactorPolicy;
 import one.modality.crm.shared.services.authn.ModalityAuthenticationI18nKeys;
 import one.modality.crm.shared.services.authn.ModalityUserPrincipal;
 
+import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
 import java.util.List;
 import java.util.Objects;
 
@@ -88,7 +91,11 @@ final class SignInSecurityBoard {
         "  EXISTS (SELECT 1 FROM account_sign_in_restriction r WHERE r.frontend_account_id = a.id AND r.lifted_at IS NULL" +
         "          AND r.method = '" + AccountSignInRestrictionStore.ACCOUNT_METHOD + "')," +
         "  EXISTS (SELECT 1 FROM account_sign_in_restriction r WHERE r.frontend_account_id = a.id AND r.lifted_at IS NULL" +
-        "          AND r.method = '" + AccountSignInRestrictionStore.BLOCKED_METHOD + "')" +
+        "          AND r.method = '" + AccountSignInRestrictionStore.BLOCKED_METHOD + "')," +
+        // V0187: when the account was created (NULL before 2026-12) and last connected to KBS3, to the hour
+        "  " + utc("a.creation_date") + ", " + utc("a.last_connection_date") + "," +
+        // ... and its creation DAY in the database's time zone, as SecondFactorAccess reads it for the deadline
+        "  to_char(a.creation_date, 'YYYY-MM-DD')" +
         " FROM frontend_account a " + PERSON_OF_ACCOUNT +
         " WHERE a.backoffice ORDER BY 4 DESC, 3, 2 LIMIT " + MAX_ROWS;
 
@@ -157,6 +164,8 @@ final class SignInSecurityBoard {
     // ===== reads ===================================================================================================
 
     Future<String> rosterJson() {
+        // The policy as of this read: each person's set-up-by day is worked out by the rule sign-in enforces
+        SecondFactorPolicy policy = SecondFactorPolicy.get();
         return executeRawQuery(ROSTER_SQL, SecondFactorAccess.approvedStatuses()).map(result -> {
             AstArray people = AST.createArray();
             for (int row = 0; row < result.getRowCount(); row++) {
@@ -177,6 +186,9 @@ final class SignInSecurityBoard {
                 person.set("passwordClosed", bool(result.getValue(row, 11)));
                 person.set("theftClosed", bool(result.getValue(row, 12)));
                 person.set("blocked", bool(result.getValue(row, 13)));
+                setIfPresent(person, "createdAt", string(result, row, 14));
+                setIfPresent(person, "lastConnectionAt", string(result, row, 15));
+                setDeadline(person, policy, string(result, row, 16));
                 people.push(person);
             }
             AstObject reply = AST.createObject();
@@ -185,6 +197,31 @@ final class SignInSecurityBoard {
             reply.set("staleAfterDays", STALE_DEVICE_DAYS);
             return Json.formatObject(reply);
         });
+    }
+
+    /**
+     * The account's own set-up-by day under {@code required} ({@code setUpBy}), and whether it has come
+     * ({@code pastSetUpBy}): staff created after the global date are inside their own grace days, so the page must not
+     * call them overdue on the global date alone. Nothing is set when {@code required} is not in force.
+     */
+    static void setDeadline(AstObject person, SecondFactorPolicy policy, String creationDay) {
+        LocalDate created = parseDayOrNull(creationDay);
+        LocalDate deadline = policy == null ? null : policy.deadlineFor(created);
+        if (deadline == null)
+            return;
+        person.set("setUpBy", deadline.toString());
+        person.set("pastSetUpBy", policy.isSetupFirstFor(created));
+    }
+
+    // An unreadable day reads as unknown, which gives the earliest deadline (the global date), as sign-in does
+    private static LocalDate parseDayOrNull(String day) {
+        if (day == null)
+            return null;
+        try {
+            return LocalDate.parse(day);
+        } catch (DateTimeParseException e) {
+            return null;
+        }
     }
 
     /** {@code ownFamilyId} (the caller's session, read on its thread) is marked as the current one. */

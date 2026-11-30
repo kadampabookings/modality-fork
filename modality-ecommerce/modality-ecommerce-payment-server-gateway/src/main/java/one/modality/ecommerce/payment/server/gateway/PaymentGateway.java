@@ -21,4 +21,15 @@ public interface PaymentGateway {
 
     Future<GatewayCompletePaymentResult> completePayment(GatewayCompletePaymentArgument argument);
 
+    /**
+     * Finds out what happened to a payment that {@link #completePayment} recorded with
+     * {@link GatewayCompletePaymentResult#UNKNOWN_OUTCOME_STATUS}, by asking the gateway.
+     *
+     * <p>Returns a future of {@code null} while the outcome is still unknown (the payment then stays PENDING and is
+     * asked about again later). A gateway that never returns an unknown outcome needs no implementation.
+     */
+    default Future<GatewayCompletePaymentResult> resolveUnknownOutcome(GatewayResolvePaymentArgument argument) {
+        return Future.succeededFuture(null);
+    }
+
 }

@@ -110,7 +110,7 @@ public final class DataProtectionGrantAlert {
 
     // Every platform super administrator who can still read a mail: the login username, an address the person controls
     private static final String PLATFORM_ADMINS_SQL =
-        "select distinct fa.username from authorization_super_admin s" +
+        "select distinct public.account_mailbox(fa.id) from authorization_super_admin s" +
         "  join person p on p.id = s.super_admin_id join frontend_account fa on fa.id = p.frontend_account_id" +
         " where s.organization_id is null and p.removed is not true and fa.disabled is not true";
 
@@ -205,7 +205,8 @@ public final class DataProtectionGrantAlert {
     /** The details of these rows of data_protection_grant_seen. The ids are the database's own, written as integers. */
     static String detailsSql(Collection<Integer> seenIds) {
         return "select s.id, s.access_id, s.user_id, p.first_name, p.last_name, fa.username," +
-               " s.organization_id, o.name, s.event_id, e.name, s.event_type_id, et.name, r.name, a.read_only" +
+               " s.organization_id, o.name, s.event_id, e.name, s.event_type_id, et.name, r.name, a.read_only," +
+               " public.account_mailbox(fa.id)" +
                " from data_protection_grant_seen s" +
                " join authorization_organization_user_access a on a.id = s.access_id" +
                " left join person p on p.id = s.user_id" +
@@ -221,7 +222,7 @@ public final class DataProtectionGrantAlert {
     /** A new holder, as read back. Every field may be null except the ids the table requires. */
     record Holder(Integer seenId, Integer accessId, Integer personId, String firstName, String lastName, String username,
                   Integer organizationId, String organization, Integer eventId, String event,
-                  Integer eventTypeId, String eventType, String role, boolean readOnly) {
+                  Integer eventTypeId, String eventType, String role, boolean readOnly, String mailbox) {
 
         String name() {
             String name = ((firstName == null ? "" : firstName.trim()) + " " + (lastName == null ? "" : lastName.trim())).trim();
@@ -251,7 +252,7 @@ public final class DataProtectionGrantAlert {
             holders.add(new Holder(integer(r, row, 0), integer(r, row, 1), integer(r, row, 2), string(r, row, 3),
                 string(r, row, 4), string(r, row, 5), integer(r, row, 6), string(r, row, 7), integer(r, row, 8),
                 string(r, row, 9), integer(r, row, 10), string(r, row, 11), string(r, row, 12),
-                Boolean.TRUE.equals(r.getValue(row, 13))));
+                Boolean.TRUE.equals(r.getValue(row, 13)), string(r, row, 14)));
         return holders;
     }
 
@@ -270,9 +271,10 @@ public final class DataProtectionGrantAlert {
                 List<Future<?>> sends = new ArrayList<>();
                 for (Holder holder : holders) {
                     Console.log(holder.logLine() + " — mailing " + admins.size() + " platform super administrator(s)"
-                                + (holder.username() == null ? "" : " and the holder"));
-                    if (holder.username() != null && !holder.username().isBlank())
-                        sends.add(send(holder.username().trim(), "You now hold the Data Protection Officer role", holderBody(holder, when)));
+                                + (holder.mailbox() == null ? "" : " and the holder"));
+                    // To the holder's mailbox: the username, or a back-office login's owner email (V0187)
+                    if (holder.mailbox() != null && !holder.mailbox().isBlank())
+                        sends.add(send(holder.mailbox().trim(), "You now hold the Data Protection Officer role", holderBody(holder, when)));
                 }
                 // One mail per administrator per check, however many holders it found: a role that gains the operation
                 // gives it to everybody holding the role at once, and that must not become one mail per person each
@@ -321,7 +323,7 @@ public final class DataProtectionGrantAlert {
     private static String holderTable(Holder holder, String when) {
         StringBuilder rows = new StringBuilder();
         row(rows, "Person", (holder.name() == null ? "" : holder.name() + " ") + "(#" + holder.personId() + ")");
-        row(rows, "Sign-in email", holder.username());
+        row(rows, "Signs in as", holder.username());
         row(rows, "Organisation", holder.organization() == null ? "#" + holder.organizationId() : holder.organization());
         row(rows, "Scope", holder.scope());
         row(rows, "Role", holder.role());

@@ -14,6 +14,7 @@ module modality.crm.server.authn.gateway.totp.plugin {
     requires webfx.platform.async;
     requires webfx.platform.conf;
     requires webfx.platform.console;
+    requires webfx.platform.scheduler;
     requires webfx.platform.substitution;
     requires webfx.platform.util;
     requires webfx.stack.authn;

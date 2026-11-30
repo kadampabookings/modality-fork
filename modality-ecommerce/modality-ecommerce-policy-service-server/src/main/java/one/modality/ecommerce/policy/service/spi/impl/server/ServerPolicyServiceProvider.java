@@ -76,10 +76,11 @@ public final class ServerPolicyServiceProvider implements PolicyServiceProvider 
         // room's configuration for its event's nights — from the first night (preDate, else
         // startDate) through its end date (postDate, else endDate), which some events sell — seen by
         // EVERY event, not only its own; otherwise the global configuration covering the night. So a
-        // dorm ITTP takes offline is offline for a course held during ITTP. Back-to-back events
-        // share one night (the departing event's end date, the arriving one's first night): the
-        // ARRIVING event's configuration is in force on it, and V0122 allows that edge overlap only,
-        // so one configuration per room and night. An event configuration may change the room's item
+        // dorm ITTP takes offline is offline for a course held during ITTP. Consecutive events may
+        // share nights (the departing event's late-departure nights, the arriving one's early-arrival
+        // nights): the ARRIVING event's configuration is in force on them (V0186), and the database
+        // refuses one event's window inside another's, so one configuration per room and night.
+        // An event configuration may change the room's item
         // and/or capacity (e.g. a 'Cabin' offered as a 'Standard twin' during the event).
         // `x.event?.` (outer joins): a plain dotted path is an inner join, which would drop every
         // global row. Scope = sites of this event's bookable scheduled items (NOT just the venue —
@@ -103,7 +104,7 @@ public final class ServerPolicyServiceProvider implements PolicyServiceProvider 
         " and exists(select ScheduledItem si2 where bookableScheduledItem=id and si2.site=x.resource.site and (si2.event=(select e.finalEvent from e) or si2.event=null and si2.site=(select e.venue from e))))" +
         // The windows of those event configurations, by room — whatever their item: a global
         // configuration is not in force on a night an event configuration of its room covers, nor
-        // is an event configuration on its end date when another one of the room starts that night.
+        // is an event configuration on a night another one of the room, arriving later, covers (V0186).
         // Its own CTE so the per-night test below reads it without re-joining Event. Bounded to the
         // events meeting those nights (only they can be asked about); V0122's index on
         // event_id lets it start from those events instead of scanning every configuration.
@@ -228,12 +229,13 @@ public final class ServerPolicyServiceProvider implements PolicyServiceProvider 
         // into the rc CTE).
         " where rc.rcSite=si.site and rc.item=si.item" +
         // In force on this night: an event configuration whose event covers it (first night through
-        // its end date — except its end date when another event configuration of the room starts
-        // that night: the arriving event wins), else a global one covering it (mirrors
-        // kbs_overlaps(si.date,si.date,start,end)) with no event configuration of the room on that
-        // night. Same rule as resource_configuration_applies_on() in the allocation trigger (V0123).
+        // its end date — except a night that an event configuration of the room arriving LATER also
+        // covers: the arriving event wins the nights two events share, V0186), else a global one
+        // covering it (mirrors kbs_overlaps(si.date,si.date,start,end)) with no event configuration
+        // of the room on that night. Same rule as resource_configuration_applies_on() in the
+        // allocation trigger (V0123, V0186).
         " and (rc.rcFirst!=null and rc.rcFirst<=si.date and rc.rcLast>=si.date" +
-        "         and !(rc.rcLast=si.date and rc.rcFirst<si.date and exists(select ec where ec.ecResource=rc.rcResource and ec.ecFirst=si.date))" +
+        "         and !exists(select ec where ec.ecResource=rc.rcResource and ec.ecFirst>rc.rcFirst and ec.ecFirst<=si.date and ec.ecLast>=si.date)" +
         "      or rc.rcFirst=null and (rc.startDate=null or rc.startDate<=si.date) and (rc.endDate=null or rc.endDate>=si.date)" +
         "         and !exists(select ec where ec.ecResource=rc.rcResource and ec.ecFirst<=si.date and ec.ecLast>=si.date))" +
         // group by rc.item → exactly one group when configs exist for this item, and zero groups (→ null array,

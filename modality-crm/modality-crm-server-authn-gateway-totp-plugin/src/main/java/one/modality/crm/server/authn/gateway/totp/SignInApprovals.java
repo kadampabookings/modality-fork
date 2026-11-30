@@ -440,9 +440,13 @@ final class SignInApprovals {
         String sessionFamilyId = StateAccessor.getSessionFamilyId(state);
         SecondFactorPolicy policy = SecondFactorPolicy.get();
         return Future.all(SecondFactorAccess.approvedFactorCount(accountId), executeRawQuery(OWN_UNAPPROVED_SQL, accountId),
-                SecondFactorAccess.openEnrolmentWindowUntil(accountId), FactorRequest.sessionMethods(sessionFamilyId))
+                SecondFactorAccess.openEnrolmentWindowUntil(accountId), FactorRequest.sessionMethods(sessionFamilyId),
+                SecondFactorAccess.deadlineOf(accountId))
             .map(results -> {
                 Integer approvedCount = results.resultAt(0);
+                // THIS account's set-up-by day: the policy date, or later for an account created after it (grace days)
+                LocalDate deadline = results.resultAt(4);
+                boolean pastDeadline = deadline != null && !LocalDate.now().isBefore(deadline);
                 int approved = approvedCount == null ? 0 : approvedCount;
                 QueryResult unapproved = results.resultAt(1);
                 Instant windowUntil = results.resultAt(2);
@@ -453,8 +457,9 @@ final class SignInApprovals {
                 // forgot their password is always offered the password form first, and a count that changed under a
                 // live session cannot flip one screen into the other.
                 boolean emailed = FactorRequest.isEmailedSignIn(methods);
-                boolean setupOnly = narrowed && !emailed && policy.isSetupFirst() && approved == 0;
-                AstObject reply = policyJson(policy);
+                boolean setupOnly = narrowed && !emailed && pastDeadline && approved == 0;
+                // requiredFrom / requiredNow describe the CALLER's own deadline here (the coverage call says the policy's)
+                AstObject reply = policyJson(policy, deadline, pastDeadline);
                 reply.set("approvalRequired", policy.isFactorApprovalRequired());
                 reply.set("setupOnly", setupOnly);
                 reply.set("recoveryOnly", narrowed && emailed);
@@ -478,12 +483,15 @@ final class SignInApprovals {
     }
 
     private static AstObject policyJson(SecondFactorPolicy policy) {
+        return policyJson(policy, policy.isRequiredConfigured() ? policy.getRequiredFrom() : null, policy.isRequiredNow());
+    }
+
+    private static AstObject policyJson(SecondFactorPolicy policy, LocalDate requiredFrom, boolean requiredNow) {
         AstObject reply = AST.createObject();
         reply.set("mode", policy.modeName());
-        LocalDate requiredFrom = policy.isSetupFirst() ? policy.getRequiredFrom() : null;
         if (requiredFrom != null) // a DAY, sent as its UTC midnight so a client in any zone reads the same date back (in UTC)
             reply.set("requiredFrom", requiredFrom.atStartOfDay(ZoneOffset.UTC).toInstant().toString());
-        reply.set("requiredNow", policy.isRequiredNow());
+        reply.set("requiredNow", requiredNow);
         return reply;
     }
 
@@ -518,15 +526,25 @@ final class SignInApprovals {
     // password-only login now gets a front-office-audience setup session, an emailed one a recovery-only session — so
     // those opened before the switch are ended. Idempotent: rerun at every boot it finds nothing new. A session with
     // NULL methods predates the claims (M0) and is ended too: "unknown" is not "proved".
+    //
+    // Since the grace period (David, 2026-11-30) only the sessions of accounts PAST their own deadline: the later of the
+    // set-up-by date ($1) and the account's creation day plus the grace days ($2), on or before today ($3, the server's
+    // day, as SecondFactorPolicy decides it). An account whose creation date is unknown has the set-up-by date.
     private static final String UNPROVEN_BACKOFFICE_SESSIONS_SQL =
-        "SELECT id FROM auth_session WHERE revoked IS NULL AND absolute_expiry > now()" +
-        "   AND (audience = 'bo' OR (audience IS NULL AND tier = 'bo'))" +
-        "   AND (methods IS NULL OR methods !~ '(^|,)(pk|totp|sv|bov)(,|$)')";
+        "SELECT s.id FROM auth_session s LEFT JOIN frontend_account fa ON fa.id = s.account_id" +
+        " WHERE s.revoked IS NULL AND s.absolute_expiry > now()" +
+        "   AND (s.audience = 'bo' OR (s.audience IS NULL AND s.tier = 'bo'))" +
+        "   AND (s.methods IS NULL OR s.methods !~ '(^|,)(pk|totp|sv|bov)(,|$)')" +
+        "   AND greatest($1::date, coalesce(fa.creation_date::date + $2::int, $1::date)) <= $3::date";
     private static final String REVOKE_FAMILY_SQL =
         "UPDATE auth_session SET revoked = now(), revoked_reason = 'second-factor-required' WHERE id = $1 AND revoked IS NULL";
 
     void sweepUnprovenBackofficeSessions() {
-        executeRawQuery(UNPROVEN_BACKOFFICE_SESSIONS_SQL).compose(sessions -> {
+        SecondFactorPolicy policy = SecondFactorPolicy.get();
+        if (!policy.isRequiredConfigured())
+            return;
+        executeRawQuery(UNPROVEN_BACKOFFICE_SESSIONS_SQL, policy.getRequiredFrom().toString(), policy.getGraceDays(),
+                LocalDate.now().toString()).compose(sessions -> {
             List<SessionFamilyStore.Revocation> families = new ArrayList<>();
             Future<Void> chain = Future.succeededFuture();
             long now = System.currentTimeMillis();
@@ -539,19 +557,27 @@ final class SignInApprovals {
             }
             return chain.map(ignored -> {
                 RevokedFamilies.noteAll(families);
-                Console.log(LOG_PREFIX + "Setup first: ended " + families.size()
-                            + " back-office session(s) opened without a second factor");
+                if (!families.isEmpty()) // quiet when nothing was due: this now runs every hour
+                    Console.log(LOG_PREFIX + "Setup first: ended " + families.size()
+                                + " back-office session(s) opened without a second factor, past their deadline");
                 return null;
             });
         }).onFailure(e -> Console.log(LOG_PREFIX + "🛑 Setup first: the boot-time session sweep failed (" + e.getMessage()
                                       + ") — back-office sessions opened without a second factor may still be live"));
-        // Super administrators with no approved factor: under `required` they are locked into setup like everybody else,
-        // and only another super administrator can approve them — said loudly at boot so it is not found out at 9am
+    }
+
+    /**
+     * Super administrators with no approved factor: past their deadline they are locked into setup like everybody else,
+     * and only another super administrator can approve them — said loudly at boot so it is not found out at 9am.
+     */
+    void warnSuperAdminsWithoutFactor() {
+        if (!SecondFactorPolicy.get().isRequiredConfigured())
+            return;
         executeRawQuery(SUPER_ADMINS_WITHOUT_SQL, SecondFactorAccess.approvedStatuses()).onSuccess(without -> {
             if (without.getRowCount() > 0)
-                Console.log(LOG_PREFIX + "⚠️ Setup first is in force and " + without.getRowCount()
-                            + " super administrator(s) hold no approved second factor — they are in setup like everyone"
-                            + " else, and only another super administrator can approve them");
+                Console.log(LOG_PREFIX + "⚠️ Second factor required and " + without.getRowCount()
+                            + " super administrator(s) hold no approved second factor — past their deadline they are in"
+                            + " setup like everyone else, and only another super administrator can approve them");
         });
     }
 

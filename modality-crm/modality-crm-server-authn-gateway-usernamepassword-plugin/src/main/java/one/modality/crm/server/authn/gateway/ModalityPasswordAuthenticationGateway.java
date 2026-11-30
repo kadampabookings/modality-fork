@@ -29,6 +29,7 @@ import one.modality.crm.server.authn.gateway.magiclink.ModalityMagicLinkAuthenti
 import one.modality.crm.server.authn.gateway.shared.AccountSignInRestrictionStore;
 import one.modality.crm.server.authn.gateway.shared.PasswordClosedNotice;
 import one.modality.crm.server.authn.gateway.shared.CredentialChangeProof;
+import one.modality.crm.server.authn.gateway.shared.BackofficeLogins;
 import one.modality.crm.server.authn.gateway.shared.EmailAddresses;
 import one.modality.crm.server.authn.gateway.shared.EmailChangeNotice;
 import one.modality.crm.server.authn.gateway.shared.GuestPersonLinker;
@@ -245,6 +246,10 @@ public final class ModalityPasswordAuthenticationGateway implements ServerAuthen
         // Trimmed; and when it is an address, lower-cased with @googlemail.com folded into @gmail.com — the
         // spelling every login is stored under (see EmailAddresses). A name without @ is only trimmed.
         username = EmailAddresses.canonical(username);
+        // A back-office login (tsalden@manjushri, V0187) opens the back office only. Refused before any lookup and
+        // with the same error as a wrong password, so the front office cannot be used to learn which logins exist.
+        if (BackofficeLogins.isLogin(username) && !isBackofficeAuthentication)
+            return Future.failedFuture("[%s] Wrong user or password".formatted(ModalityAuthenticationI18nKeys.AuthnWrongUserOrPasswordError));
         final String normalizedUsername = username; // effectively-final copy for lambda capture
         return EntityStore.create(dataSourceModel)
             // Note: accounts are created from the front-office and can first be used only to log in in the front-office,
@@ -309,6 +314,10 @@ public final class ModalityPasswordAuthenticationGateway implements ServerAuthen
         CredentialChangeProof.notePasswordProved(runId, accountId);
         Object personId = userPerson.getPrimaryKey();
         ModalityUserPrincipal modalityUserPrincipal = new ModalityUserPrincipal(personId, accountId);
+        // A back-office login is not an address: no guest record or booking was ever made under it, so there is
+        // nothing to link — and passing it to the linkers below would treat it as one.
+        if (BackofficeLogins.isLogin(normalizedUsername))
+            return mintOrAskForSecondFactor(modalityUserPrincipal, personId, accountId, isBackofficeAuthentication, runId);
         // Both linker calls below stay on this side of the second-factor step: they are a data
         // fix-up keyed on a password that has just been proven, not a session — they push nothing
         // and grant nothing, and a login that then stops at the step-up leaves them correctly done.
@@ -376,17 +385,22 @@ public final class ModalityPasswordAuthenticationGateway implements ServerAuthen
                 }
                 List<String> methods = enrolment.methods();
                 if (methods.isEmpty()) {
-                    // Setup first (`required`): no approved factor means a SETUP-ONLY session — front-office audience,
-                    // so the back office refuses it everywhere while its owner adds a device (SecondFactorAccess).
-                    // Always, the deadline included (David, 2026-11-07): refusing left a super administrator with no
-                    // device locked out, and nobody can set one up for someone else. What keeps a password alone from
-                    // being enough is that the first device waits for a super administrator, which `required` forces
-                    // on (SecondFactorPolicy.isFactorApprovalRequired). The date only marks who is overdue.
-                    if (SecondFactorPolicy.get().isSetupFirst()) {
-                        Console.log(LOG_PREFIX + "Setup-only session for account " + accountId + " (no approved second factor)");
-                        return mintSetupOnly(principal, runId);
-                    }
-                    return mintAndPush(principal, isBackofficeAuthentication, runId);
+                    // `required`: a GRACE PERIOD, then setup first (David, 2026-11-30). Before the account's deadline
+                    // (the set-up-by date, or its creation plus the grace days) the back office opens as before and
+                    // reminds its owner to add a device. From the deadline, no approved factor means a SETUP-ONLY
+                    // session — front-office audience, so the back office refuses it everywhere while its owner adds a
+                    // device (SecondFactorAccess). Never a refusal (David, 2026-11-07): refusing left a super
+                    // administrator with no device locked out. What keeps a password alone from being enough is that
+                    // the first device waits for a super administrator (SecondFactorPolicy.isFactorApprovalRequired).
+                    if (!SecondFactorPolicy.get().isRequiredConfigured())
+                        return mintAndPush(principal, isBackofficeAuthentication, runId);
+                    return SecondFactorAccess.isSetupFirstFor(accountId).compose(setupFirst -> {
+                        if (Boolean.TRUE.equals(setupFirst)) {
+                            Console.log(LOG_PREFIX + "Setup-only session for account " + accountId + " (no approved second factor, deadline passed)");
+                            return mintSetupOnly(principal, runId);
+                        }
+                        return mintAndPush(principal, isBackofficeAuthentication, runId);
+                    });
                 }
                 return holdForSecondFactor(personId, accountId, isBackofficeAuthentication, runId, methods);
             });
@@ -444,6 +458,10 @@ public final class ModalityPasswordAuthenticationGateway implements ServerAuthen
         // Asked by the stored spelling: x@googlemail.com must find the account x@gmail.com already has, and be
         // told so, rather than be offered a second account for the same inbox.
         String email = EmailAddresses.canonical(credentials.getEmail());
+        // An address with no dot after the @ is the shape of a back-office login (V0187), and no inbox: it can neither
+        // receive the creation mail nor become an account's username without being taken for a login
+        if (BackofficeLogins.isLogin(email))
+            return Future.failedFuture("[%s] Invalid email address".formatted(ModalityAuthenticationI18nKeys.AuthnNoSuchUserAccountError));
         return EntityStore.create(dataSourceModel)
             .<FrontendAccount>executeQuery("select FrontendAccount where corporation=$1 and lower(username)=lower($2) limit 1", 1, email)
             .compose(accounts -> {
@@ -544,6 +562,9 @@ public final class ModalityPasswordAuthenticationGateway implements ServerAuthen
         // Changing the sign-in email changes who can recover the account — whoever holds the new address can
         // then use "forgot password" — so a session alone must not be able to do it. See CredentialChangeProof.
         // Both futures are started here, on the caller's thread, because both read the caller from it.
+        // The new address must be one (see sendAccountCreationLink): a login-shaped value would turn the account into a login
+        if (BackofficeLogins.isLogin(EmailAddresses.canonical(credentials.getEmail())))
+            return Future.failedFuture("[%s] Invalid email address".formatted(ModalityAuthenticationI18nKeys.AuthnNoSuchUserAccountError));
         Future<Void> proved = CredentialChangeProof.require(credentials.getCurrentPassword(), dataSourceModel);
         Future<UserClaims> claims = getUserClaims(); // to get the account's current sign-in name (the credential holds the new email)
         return proved
@@ -580,7 +601,7 @@ public final class ModalityPasswordAuthenticationGateway implements ServerAuthen
         if (requesterUsername == null)
             return Future.succeededFuture(null);
         return magicLink.getStore()
-            .<Person>executeQuery("select frontendAccount.id from Person where frontendAccount.(corporation=$1 and username=$2 and !disabled) order by removed, owner desc, id limit 1", 1, requesterUsername)
+            .<Person>executeQuery("select email,frontendAccount.id from Person where frontendAccount.(corporation=$1 and username=$2 and !disabled) order by removed, owner desc, id limit 1", 1, requesterUsername)
             .map(persons -> persons.isEmpty() ? null : persons.get(0));
     }
 
@@ -595,15 +616,20 @@ public final class ModalityPasswordAuthenticationGateway implements ServerAuthen
                     // call with no reply at all, and the person watching a spinner until it times out.
                     if (userPerson == null)
                         return Future.failedFuture("[%s] No such user account".formatted(ModalityAuthenticationI18nKeys.AuthnNoSuchUserAccountError));
-                    // We change the email in both the account, and the user person
+                    // We change the email in both the account, and the user person — except on a back-office login
+                    // account (V0187), where the email is only the mailbox and the login stays as it is. The
+                    // previous-address notice then goes to the previous MAILBOX, which is the person's old email.
                     UpdateStore updateStore = UpdateStore.create(dataSourceModel);
-                    updateStore.updateEntity(userPerson.getFrontendAccount()).setUsername(magicLink.getEmail());
+                    boolean loginAccount = BackofficeLogins.isLogin(magicLink.getOldEmail());
+                    String previousAddress = loginAccount ? userPerson.getEmail() : magicLink.getOldEmail();
+                    if (!loginAccount)
+                        updateStore.updateEntity(userPerson.getFrontendAccount()).setUsername(magicLink.getEmail());
                     updateStore.updateEntity(userPerson).setEmail(magicLink.getEmail());
                     // Once committed, the previous address is told: the confirmation link went to the NEW one,
                     // so otherwise the address the owner still reads hears nothing. Not awaited — the change is
                     // done whether or not the mail goes, and the notice logs its own failure (EmailChangeNotice).
                     return updateStore.submitChanges()
-                        .onSuccess(ignored -> EmailChangeNotice.send(magicLink.getOldEmail(), magicLink.getEmail(), magicLink.getLang()))
+                        .onSuccess(ignored -> EmailChangeNotice.send(previousAddress, magicLink.getEmail(), magicLink.getLang()))
                         .map(ignored -> null);
                 }));
     }
