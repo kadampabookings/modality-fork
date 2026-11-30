@@ -258,6 +258,30 @@ final class ChatReadScope implements ClientReadScope.Provider, ClientScopeToken.
      *       scan.</li>
      * </ul>
      *
+     * <p><b>Re-measured live on staging 2026-11-30, and the figures above reproduce to the buffer.</b>
+     * Org 1, warm, old form run FIRST this time: old <b>15,377</b> buffers / 1,266 ms with the sequential
+     * scan, new <b>41,754</b> / <b>361 ms</b> with the nested loop. One detail decides how much the cold
+     * row matters: all 41,754 are {@code shared hit}, <b>zero reads</b>. The extra buffers cost nothing
+     * while the pages are resident, so the exposure is a cold cache, not the steady state.
+     *
+     * <p>A second organisation shape was added, because org 1 is not the only one: <b>org 151, 783
+     * events</b> — the grant a real staging operator holds, and the shape production mostly has
+     * ({@code event_id} and {@code event_type_id} both NULL). There the planner picks a hash join rather
+     * than a nested loop, the buffers are equal (14,776+646 against 14,809+614), and warm, interleaved,
+     * under {@code force_generic_plan}, the two forms are indistinguishable: new 181 / 212 / 212 / 218 ms
+     * against old 194 / 200 / 207 / 230 ms. Counts: {@code Document} 78,599 and {@code Person} 13,999,
+     * both equal to the database.
+     *
+     * <p><b>A warning for whoever measures this next, because it cost an hour and a false alarm.</b> Run
+     * the two forms ALTERNATELY. Both plans read the same {@code document} pages, so whichever form goes
+     * first pays the I/O and the second one reads it back from cache. Measured new-then-old, the new form
+     * looks 7.5× slower — <b>7,488 ms against 988 ms</b>. Measured old-then-new on the same data minutes
+     * later, the gap reverses exactly — <b>878 ms against 158 ms</b>. Neither pair says anything about the
+     * forms; only the interleaved run does. The same trap wears a second hat through the SERVER: the
+     * {@code persons-in-my-centres} probe answered in 14.2 s and then 22.7 s when run minutes after a
+     * deploy cut over, and in <b>1.25 s</b> once the instance had settled. A number taken during a
+     * restart measures the restart.
+     *
      * <p><b>So not "never worse" — but the cold row is weaker than it looks, and I had the cache sizes
      * wrong when I wrote it.</b> The new plan depends on {@code document} pages being resident, so the
      * sizes decide it (measured 2026-11-29):
