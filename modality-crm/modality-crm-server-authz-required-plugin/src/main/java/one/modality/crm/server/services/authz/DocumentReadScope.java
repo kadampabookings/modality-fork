@@ -51,19 +51,56 @@ import java.util.Set;
 final class DocumentReadScope {
 
     /**
-     * <b>Enforced on {@code staging} only.</b> {@code prod} must carry {@code Set.of()}, for the same
-     * reason {@link PersonReadScope#ENFORCED_ROOTS} does and with the same consequence: the deploys build
-     * from branches, so a divergent line here turns an ordinary staging → prod merge into a CONFLICT that
-     * somebody has to resolve on purpose. Resolve it by keeping {@code Set.of()} until the flip is a
-     * decision of its own.
+     * <b>Empty on {@code prod} since 2026-11-30 — ENFORCED, THEN REVERTED THE SAME EVENING, because it
+     * broke a live payment page.</b> Do not read this empty set as "the flip never happened". It did, at
+     * 17:15; this is the second decision, not the absence of a first.
      *
-     * <p>What is owed before that decision: a rehearsal of the four identities against this root the way
-     * {@code docs/security/person-read-rehearsal-runbook.md} prescribes for {@code Person}, and an answer
-     * for the front-office reads that navigate to a booking rather than rooting at it. Written for a
-     * demonstration of per-caller narrowing, which is a reason to have the rule and not a reason to
-     * enforce it in production.
+     * <h3>What it broke</h3>
+     *
+     * <p>{@code /pay-cart/:cartUuid} reads {@code from Document where cart.uuid=$1 and !cancelled and
+     * event.state in (payable)} — rooted here, and authorised by the CART UUID, which is a bearer token.
+     * Enforcing this root ANDs the caller's own rule into that read, so the uuid stopped authorising it.
+     * A visitor with no session read zero rows; so did a signed-in member following a pay-balance link
+     * for a cart on somebody else's account. The page renders zero rows as "This link is not valid" — it
+     * cannot tell a refused cart from an unknown one, deliberately, so that it cannot be used to ask
+     * whether a cart uuid exists. The payer is told their link is broken and sent to reception.
+     *
+     * <p>Confirmed on production the same evening, not inferred: cart of document 332509, event
+     * {@code OPEN}, not cancelled, its person on front-office account 33863, read by a signed-in member
+     * on a different account. Every conjunct of that query is satisfied except the injected scope.
+     *
+     * <h3>Why the obvious repairs do not fit</h3>
+     *
+     * <p><b>Not a rule for this root.</b> The page's authorisation is the cart uuid IN ITS STATEMENT, and
+     * a scope condition is keyed on the CALLER. No value of this set can express "whoever holds the link".
+     *
+     * <p><b>Not the guest fallback {@code /cart/:uuid} uses.</b> Signing in with the link
+     * ({@code authenticateWithCart}) is cart-keyed and would be exactly right — for the carts that have
+     * a link. {@code GuestLinkRefusal} measured all 240,780 carts with bookings on 2026-11-04:
+     * <b>72.37% refuse with ACCOUNT_REQUIRED</b> (the booker has an account, so no guest link exists) and
+     * only 25.07% are eligible. The production case above is in the 72%. A fallback that repairs a
+     * quarter of a payment outage is not a repair.
+     *
+     * <p><b>The fix being built instead</b> is a server endpoint for the cart read, the shape
+     * resume-payment's primary path already uses ({@code ServerPaymentServiceProvider.resumePayment}): a
+     * server-origin read takes no scope, and the endpoint authorises on the uuid, which is the thing the
+     * caller actually holds. {@code GuestLinkRefusal}'s own javadoc states the assumption this root's
+     * enforcement broke — "whoever has it can already list the cart's bookings ... and pay them at
+     * /pay-cart".
+     *
+     * <h3>Re-enabling</h3>
+     *
+     * <p>Put {@code "Document"} back once that endpoint ships and {@code /pay-cart} no longer roots a
+     * client read here. Not before, and not as part of another change: this line diverges from
+     * {@code staging}'s {@code Set.of("Document")} again, which RE-ARMS the tripwire — every staging →
+     * prod merge now conflicts here and somebody must resolve it on purpose. That is the point. Keep
+     * {@code Set.of()} when resolving unless re-enabling is the decision being taken.
+     *
+     * <p>{@link PersonReadScope#ENFORCED_ROOTS} stays enforced: {@code /pay-cart} selects the as-booked
+     * {@code person_firstName}/{@code person_lastName} columns on {@code document} and joins no person at
+     * all, so that root is not implicated. Revert the thing that broke, not the release.
      */
-    private static final Set<String> ENFORCED_ROOTS = Set.of("Document");
+    private static final Set<String> ENFORCED_ROOTS = Set.of();
 
     static boolean isEnforced(String entityName) {
         return ENFORCED_ROOTS.contains(entityName);
