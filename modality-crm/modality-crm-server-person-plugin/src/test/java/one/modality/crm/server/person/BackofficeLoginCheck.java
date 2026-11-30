@@ -37,10 +37,10 @@ public class BackofficeLoginCheck {
         check("...with the login canonical", "tsalden@manjushri".equals(r.login()));
         check("...names trimmed", "Tenzin".equals(r.firstName()) && "Salden".equals(r.lastName()));
         check("...the email canonical", "office@manjushri.org".equals(r.email()));
-        check("...the organization a number, no source", r.organizationId() == 151L && r.sourcePersonId() == null);
+        check("...the organization acted in a number, no source", r.actingOrganizationId() == 151L && r.sourcePersonId() == null);
         Object moving = parse("tsalden@manjushri", "T", "S", "t@example.org", "151", 42);
         check("a source person is read as a number",
-            moving instanceof BackofficeLoginRules.Request m && m.sourcePersonId() == 42L && m.organizationId() == 151L);
+            moving instanceof BackofficeLoginRules.Request m && m.sourcePersonId() == 42L && m.actingOrganizationId() == 151L);
 
         check("no arguments: refused", refusedWith(BackofficeLoginRules.LOGIN_INVALID_KEY, (Object[]) null));
         check("five arguments: refused", refusedWith(BackofficeLoginRules.LOGIN_INVALID_KEY, "a@b", "T", "S", "t@example.org", 1));
@@ -52,7 +52,7 @@ public class BackofficeLoginCheck {
         check("no email: refused", refusedWith(BackofficeLoginRules.EMAIL_INVALID_KEY, "t@m", "T", "S", null, 1, null));
         check("an email without a dot (a login's shape): refused", refusedWith(BackofficeLoginRules.EMAIL_INVALID_KEY, "t@m", "T", "S", "office@manjushri", 1, null));
         check("an email with a space: refused", refusedWith(BackofficeLoginRules.EMAIL_INVALID_KEY, "t@m", "T", "S", "of fice@kmc.org", 1, null));
-        check("no organization: refused", refusedWith(BackofficeLoginRules.ORGANIZATION_INVALID_KEY, "t@m", "T", "S", "t@example.org", null, null));
+        check("no organization acted in: refused", refusedWith(BackofficeLoginRules.ORGANIZATION_INVALID_KEY, "t@m", "T", "S", "t@example.org", null, null));
         check("a source that is not a number: refused", refusedWith(BackofficeLoginRules.SOURCE_INVALID_KEY, "t@m", "T", "S", "t@example.org", 1, "x"));
 
         // ── The statements ──
@@ -68,6 +68,8 @@ public class BackofficeLoginCheck {
             create.get(1).getStatement().equals(BackofficeLoginRules.INSERT_PERSON_SQL)
             && create.get(1).getParameters()[0] instanceof GeneratedKeyReference g && g.getStatementBatchIndex() == 0
             && "office@manjushri.org".equals(create.get(1).getParameters()[3]));
+        check("...with no organization: the organization acted in is never written",
+            !BackofficeLoginRules.INSERT_PERSON_SQL.contains("organization") && create.get(1).getParameters().length == 4);
 
         List<SubmitArgument> move = BackofficeLoginRules.statements((BackofficeLoginRules.Request) moving);
         check("moving a member of staff adds the grant moves, the close and the revocation",

@@ -26,6 +26,8 @@ import java.util.regex.Pattern;
  * a new owner {@code person} — the staff identity — whose email is the account's mailbox. That email may be shared by
  * several logins (a centre's office address); see V0187 and {@code AccountMailbox}. The account gets no usable
  * password: the member of staff sets one with "Forgot password?" and their login, which mails a code to that email.
+ * The person has NO organization (David, 2026-11-30): {@code person.organization_id} is the centre a member attends, not
+ * where a member of staff works — where they work is what their roles say, each in its own organization.
  *
  * <p><b>Moving a member of staff</b> ({@code sourcePersonId}): in the same transaction, every grant the source person
  * holds — access rows, organization-admin rows, super-administrator rows, management rows on either side — moves to
@@ -57,12 +59,16 @@ final class BackofficeLoginRules {
 
     private BackofficeLoginRules() {}
 
-    /** What the client sent, read and checked. Every field non-null except {@code sourcePersonId}. */
-    record Request(String login, String firstName, String lastName, String email, Long organizationId, Long sourcePersonId) {}
+    /**
+     * What the client sent, read and checked. Every field non-null except {@code sourcePersonId}. {@code
+     * actingOrganizationId} is the organization the caller acts in (the one selected in the back office): the endpoint
+     * asks for the right there. It is never written — the new person has no organization.
+     */
+    record Request(String login, String firstName, String lastName, String email, Long actingOrganizationId, Long sourcePersonId) {}
 
     /**
-     * Reads {@code [login, firstName, lastName, email, organizationId, sourcePersonId]}, or returns the refusal key of
-     * the first thing wrong. Pure, so the Check can drive it.
+     * Reads {@code [login, firstName, lastName, email, actingOrganizationId, sourcePersonId]}, or returns the refusal
+     * key of the first thing wrong. Pure, so the Check can drive it.
      */
     static Object parse(Object[] arguments) {
         if (arguments == null || arguments.length != 6)
@@ -76,13 +82,13 @@ final class BackofficeLoginRules {
         String email = EmailAddresses.canonical(string(arguments[3]));
         if (!isValidMailbox(email))
             return EMAIL_INVALID_KEY;
-        Long organizationId = Numbers.toLong(arguments[4]);
-        if (organizationId == null)
+        Long actingOrganizationId = Numbers.toLong(arguments[4]);
+        if (actingOrganizationId == null)
             return ORGANIZATION_INVALID_KEY;
         Long sourcePersonId = arguments[5] == null ? null : Numbers.toLong(arguments[5]);
         if (arguments[5] != null && sourcePersonId == null)
             return SOURCE_INVALID_KEY;
-        return new Request(login, firstName, lastName, email, organizationId, sourcePersonId);
+        return new Request(login, firstName, lastName, email, actingOrganizationId, sourcePersonId);
     }
 
     /** An address mail can be sent to — and so never the shape of a login, which would read as one. */
@@ -97,7 +103,7 @@ final class BackofficeLoginRules {
     static final String LOGIN_TAKEN_SQL =
         "select 1 from frontend_account where lower(username) = lower($1) limit 1";
 
-    /** The organization exists. */
+    /** The organization the caller acts in exists. */
     static final String ORGANIZATION_SQL = "select 1 from organization where id = $1";
 
     /**
@@ -112,7 +118,7 @@ final class BackofficeLoginRules {
     static Future<String> refusalIfAny(Request request) {
         List<Future<QueryResult>> reads = new ArrayList<>();
         reads.add(read(LOGIN_TAKEN_SQL, request.login()));
-        reads.add(read(ORGANIZATION_SQL, request.organizationId()));
+        reads.add(read(ORGANIZATION_SQL, request.actingOrganizationId()));
         if (request.sourcePersonId() != null)
             reads.add(read(SOURCE_SQL, request.sourcePersonId()));
         return Future.all(reads).map(all -> {
@@ -135,9 +141,10 @@ final class BackofficeLoginRules {
         "insert into frontend_account (corporation_id, username, salt, password, backoffice)" +
         " values (1, $1, $1, $2, true) returning id";
 
+    /** The staff identity: an owner with no organization (see the class comment). */
     static final String INSERT_PERSON_SQL =
-        "insert into person (frontend_account_id, owner, first_name, last_name, email, organization_id)" +
-        " values ($1, true, $2, $3, $4, $5) returning id";
+        "insert into person (frontend_account_id, owner, first_name, last_name, email)" +
+        " values ($1, true, $2, $3, $4) returning id";
 
     /** Each moves the source's grants to the new person: $1 = the new person, $2 = the source. */
     static final String[] MOVE_GRANTS_SQL = {
@@ -162,7 +169,7 @@ final class BackofficeLoginRules {
         List<SubmitArgument> batch = new ArrayList<>();
         batch.add(statement(INSERT_ACCOUNT_SQL, request.login(), unusablePassword()));
         batch.add(statement(INSERT_PERSON_SQL, new GeneratedKeyReference(0), request.firstName(), request.lastName(),
-            request.email(), request.organizationId()));
+            request.email()));
         if (request.sourcePersonId() != null) {
             for (String sql : MOVE_GRANTS_SQL)
                 batch.add(statement(sql, new GeneratedKeyReference(1), request.sourcePersonId()));

@@ -18,12 +18,13 @@ import java.util.List;
  * Creates a per-person back-office login, and optionally moves a member of staff onto it — see
  * {@link BackofficeLoginRules} for what is written.
  *
- * <p>Argument: {@code [login, firstName, lastName, email, organizationId, sourcePersonId | null]}. Answer: the new
- * staff person's id.
+ * <p>Argument: {@code [login, firstName, lastName, email, actingOrganizationId, sourcePersonId | null]}. Answer: the
+ * new staff person's id, which has no organization.
  *
  * <p><b>Who may.</b> Creating a login is granting back-office access, so it takes the operation that grants it,
- * {@code ManageBackofficeAccess}, held for the organization the new member of staff belongs to (a super administrator
- * of it passes, as for any operation that is not explicit-only). Moving an existing member of staff onto it takes
+ * {@code ManageBackofficeAccess}, held in the organization the caller acts in — the one selected in their back office,
+ * sent for this question only and never stored (a super administrator of it passes, as for any operation that is not
+ * explicit-only). The login reaches nothing until a role is given, through the role screen's own checks. Moving an existing member of staff onto it takes
  * more: it moves every grant they hold, anywhere, and ends their back-office sign-in — acting on their account, which
  * is what {@link SuperAdminMembership#mayActOnStaff} answers: a platform super administrator, or a scoped one whose
  * organizations cover every grant of theirs, and never onto another super administrator. A centre administrator who
@@ -50,7 +51,7 @@ public final class CreateBackofficeLoginEndpoint extends AsyncFunctionBusCallEnd
             Object callerPersonId = RouteAccessGuard.backOfficeCallerPersonId(state);
             if (callerPersonId == null)
                 return RouteAccessGuard.refused();
-            return RouteAccessGuard.whenCallerHoldsOperation(state, MANAGE_BACKOFFICE_ACCESS, request.organizationId(), null,
+            return RouteAccessGuard.whenCallerHoldsOperation(state, MANAGE_BACKOFFICE_ACCESS, request.actingOrganizationId(), null,
                 () -> mayMoveSource(callerPersonId, request)
                     .compose(mayMove -> Boolean.TRUE.equals(mayMove) ? create(request, callerUserId) : RouteAccessGuard.refused()));
         });
