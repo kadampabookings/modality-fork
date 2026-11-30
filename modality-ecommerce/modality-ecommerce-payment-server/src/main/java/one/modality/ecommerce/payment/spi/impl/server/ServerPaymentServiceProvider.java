@@ -31,6 +31,9 @@ import one.modality.ecommerce.payment.server.gateway.*;
 import one.modality.ecommerce.payment.server.gateway.PaymentGateway; // for CLI
 import one.modality.ecommerce.payment.spi.PaymentServiceProvider;
 
+import java.time.Duration;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.*;
 
 /**
@@ -295,7 +298,7 @@ public final class ServerPaymentServiceProvider implements PaymentServiceProvide
         // Extract wallet payment method from the payload if present (GOOGLE_PAY, APPLE_PAY, etc.)
         PaymentMethod paymentMethod = extractPaymentMethodFromPayload(argument.gatewayCompletePaymentPayload());
 
-        String moneyTransferFieldsToLoad = "amount,spread,pending,successful,transactionRef,document.(ref,person,person_firstName,person_lastName,person_email,person_phone,person_street,person_postCode,person_cityName,person_admin1Name,person_country.name,person_countryName,event.name)";
+        String moneyTransferFieldsToLoad = "amount,spread,pending,successful,transactionRef,status,gatewayResponse,date,document.(ref,person,person_firstName,person_lastName,person_email,person_phone,person_street,person_postCode,person_cityName,person_admin1Name,person_country.name,person_countryName,event.name)";
         return Future.all(
             loadPaymentGatewayParameters(paymentPrimaryKey, live),
             // We also load the amount and customer info to pass it to gateways like Authorize.net that set the amount on completion
@@ -341,6 +344,19 @@ public final class ServerPaymentServiceProvider implements PaymentServiceProvide
                     .onFailure(Console::error)
                     .onSuccess(x -> updateStore.submitChanges());
                 return Future.succeededFuture(new CompletePaymentResult(stillPending ? PaymentStatus.APPROVED : PaymentStatus.COMPLETED, null));
+            }
+            // A pending transfer whose previous charge attempt had an unknown outcome (no answer from the gateway, or
+            // the gateway reporting a duplicate): the card may already have been charged, so it must not be charged
+            // again. Ask the gateway what happened instead; until it knows, the payment stays pending.
+            if (Booleans.isTrue(moneyTransfer.isPending()) && GatewayCompletePaymentResult.isUnknownOutcomeStatus(moneyTransfer.getStatus())) {
+                Console.log("completePayment() called for MoneyTransfer " + paymentPrimaryKey + " whose previous charge attempt has an unknown outcome - resolving it instead of charging again");
+                HistoryRecorder.preparePaymentHistoriesBeforeSubmit("Ignored completion attempt for payment [amount] with an unknown outcome", databasePayment, userId)
+                    .onFailure(Console::error)
+                    .onSuccess(x -> updateStore.submitChanges());
+                return resolveUnknownOutcome(paymentGateway, moneyTransfer)
+                    .map(result -> result == null
+                        ? new CompletePaymentResult(PaymentStatus.PENDING, null)
+                        : new CompletePaymentResult(result.paymentStatus(), result.failureReason()));
             }
             // Same guard for a pending transfer that already has a gateway transaction recorded (e.g.
             // held for fraud review): a replayed completion (stale tab, back button) must not charge
@@ -624,7 +640,17 @@ public final class ServerPaymentServiceProvider implements PaymentServiceProvide
         if (!pending && successful) { // If the payment is successful, we check if it was pending before (to adjust the history comment)
             fieldsToLoad += ",pending";
         }
+        boolean unknownOutcome = GatewayCompletePaymentResult.isUnknownOutcomeStatus(gatewayStatus);
+        if (unknownOutcome) // An unknown outcome must never overwrite a success recorded meanwhile (see below)
+            fieldsToLoad += ",successful";
         return moneyTransfer.<MoneyTransfer>onExpressionLoaded(fieldsToLoad).compose(x -> {
+            // Two completion attempts for the same transfer can overlap (a client retry while the first is still in
+            // flight). The second then gets a duplicate answer, i.e. an unknown outcome, which may arrive after the
+            // first one recorded the payment as successful: keep the success.
+            if (unknownOutcome && Booleans.isTrue(x.isSuccessful())) {
+                Console.log("Not recording an unknown outcome over MoneyTransfer " + argument.paymentPrimaryKey() + ", which is already successful");
+                return Future.succeededFuture(moneyTransfer);
+            }
             Boolean wasPending = x.isPending();
             moneyTransfer.setPending(pending);
             moneyTransfer.setSuccessful(successful);
@@ -661,6 +687,86 @@ public final class ServerPaymentServiceProvider implements PaymentServiceProvide
                         )
                 );
         });
+    }
+
+    // ============================================ Unknown outcomes ==================================================
+
+    /** A payment with an unknown outcome older than this is left to staff (it stays pending, visible in the back-office). */
+    static final Duration UNKNOWN_OUTCOME_MAX_AGE = Duration.ofDays(3);
+
+    /**
+     * Asks the gateways what happened to the recent payments recorded with an unknown outcome
+     * ({@link GatewayCompletePaymentResult#UNKNOWN_OUTCOME_STATUS}), one after the other, and records what they say.
+     * Called periodically by {@link UnknownPaymentOutcomeJob}; a server-internal call with no user.
+     *
+     * <p>Several servers may run it at once (blue/green deploys): the update it makes is the same whoever makes it,
+     * at worst recorded twice in the history.
+     */
+    public Future<Integer> resolveUnknownPaymentOutcomes() {
+        return EntityStore.create()
+            .<MoneyTransfer>executeQuery("select amount,pending,status,gatewayResponse,date,toMoneyAccount.gatewayCompany.name from MoneyTransfer where pending and status in ($1,$2) order by id",
+                GatewayCompletePaymentResult.unknownOutcomeStatus(true), GatewayCompletePaymentResult.unknownOutcomeStatus(false))
+            .compose(transfers -> {
+                LocalDateTime oldest = LocalDateTime.now().minus(UNKNOWN_OUTCOME_MAX_AGE);
+                List<MoneyTransfer> recent = new ArrayList<>();
+                for (MoneyTransfer mt : transfers)
+                    if (mt.getDate() == null || mt.getDate().isAfter(oldest))
+                        recent.add(mt);
+                return resolveUnknownOutcomesInSequence(recent, 0, 0);
+            });
+    }
+
+    private Future<Integer> resolveUnknownOutcomesInSequence(List<MoneyTransfer> transfers, int index, int resolvedCount) {
+        if (index >= transfers.size())
+            return Future.succeededFuture(resolvedCount);
+        MoneyTransfer mt = transfers.get(index);
+        String gatewayName = mt.evaluate("toMoneyAccount.gatewayCompany.name");
+        PaymentGateway gateway = gatewayName == null ? null : findMatchingPaymentGatewayProvider(gatewayName);
+        if (gateway == null) {
+            Console.log("No payment gateway to resolve the unknown outcome of MoneyTransfer " + mt.getPrimaryKey() + " ('" + gatewayName + "')");
+            return resolveUnknownOutcomesInSequence(transfers, index + 1, resolvedCount);
+        }
+        return resolveUnknownOutcome(gateway, mt)
+            .map(result -> result != null)
+            .recover(e -> {
+                Console.log("Resolving the unknown outcome of MoneyTransfer " + mt.getPrimaryKey() + " failed: " + e.getMessage());
+                return Future.succeededFuture(false);
+            })
+            .compose(resolved -> resolveUnknownOutcomesInSequence(transfers, index + 1, resolvedCount + (resolved ? 1 : 0)));
+    }
+
+    /**
+     * Asks the gateway what happened to one payment with an unknown outcome and, if it knows, records it (as the
+     * gateway's system user, like any gateway answer). The money transfer must have amount, status, gatewayResponse
+     * and date loaded. Returns null while the outcome is still unknown.
+     */
+    private Future<GatewayCompletePaymentResult> resolveUnknownOutcome(PaymentGateway gateway, MoneyTransfer mt) {
+        Object paymentPrimaryKey = mt.getPrimaryKey();
+        // The environment the charge was sent to is part of the status, so the lookup goes to the same one
+        boolean live = GatewayCompletePaymentResult.isLiveUnknownOutcomeStatus(mt.getStatus());
+        LocalDateTime date = mt.getDate();
+        Integer amount = mt.getAmount();
+        return loadPaymentGatewayParameters(paymentPrimaryKey, live)
+            .compose(parameters -> gateway.resolveUnknownOutcome(new GatewayResolvePaymentArgument(
+                live, parameters, amount == null ? 0 : amount, mt.getGatewayResponse(),
+                date == null ? null : date.atZone(ZoneId.systemDefault()).toInstant())))
+            .compose(result -> {
+                if (result == null || GatewayCompletePaymentResult.isUnknownOutcomeStatus(result.gatewayStatus()))
+                    return Future.succeededFuture(null);
+                PaymentStatus paymentStatus = result.paymentStatus();
+                Console.log("Resolved the unknown outcome of MoneyTransfer " + paymentPrimaryKey + ": " + paymentStatus);
+                return new SystemUserId(gateway.getName()).callAndReturn(() ->
+                    updatePaymentStatus(UpdatePaymentStatusArgument.createCapturedStatusArgument(
+                        paymentPrimaryKey,
+                        result.gatewayResponse(),
+                        result.gatewayTransactionRef(),
+                        result.gatewayStatus(),
+                        paymentStatus.isPending(),
+                        paymentStatus.isSuccessful(),
+                        PaymentFormType.EMBEDDED,
+                        null))
+                ).map(ignoredVoid -> result);
+            });
     }
 
     /** Parses the wallet payment method from a gateway payload JSON string, or returns null for standard card payments. */
