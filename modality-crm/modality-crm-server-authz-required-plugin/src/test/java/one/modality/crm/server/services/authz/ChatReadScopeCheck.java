@@ -200,14 +200,28 @@ public class ChatReadScopeCheck {
         // 2026-11-29; 11,235 on 2026-10-19, so the population is stable rather than shrinking).
         check("Person is enforced (staging only - see PersonReadScope)",
               ChatReadScope.isEnforced("Person"));
-        check("a member reads the people on their own account",
-              "frontendAccount=CALLER_ACCOUNT"
-            + " or accountPerson in (select id from Person where frontendAccount=CALLER_ACCOUNT)",
-              dql("Person", ChatReadScope.MEMBER));
-        check("a back office reads its centres' people and its events' bookers",
-              "organization in CALLER_GRANTED_ORGANIZATIONS"
-            + " or id in (select person from Document where " + grantedEvents + ")",
-              dql("Person", ChatReadScope.BACKOFFICE));
+        // TWO arms, and a third that was written on 2026-11-29 and withdrawn on 2026-11-30. The checks
+        // below pin its ABSENCE, because it reads as an obvious fix and will be proposed again: the
+        // /members page needs to know whether a link points at another account, and the shortest way to
+        // give it that is to let a member read the people their own rows are linked to. That grants the
+        // WHOLE person row -- passport, nationality, address, birthdate, none of which is on the read deny
+        // list -- for four display fields, through the ordinary invitation flow. A link is a grant over
+        // BOOKINGS in one direction; it says nothing about either party reading the other's record.
+        // The question is answered by a server endpoint instead. See PersonReadScope, "THE ARM THAT IS
+        // NOT HERE", and the security review of 2026-11-29.
+        String myAccountPeople = "frontendAccount=CALLER_ACCOUNT"
+            + " or accountPerson in (select id from Person where frontendAccount=CALLER_ACCOUNT)";
+        check("a member reads the people on their own account, and only those",
+              myAccountPeople, dql("Person", ChatReadScope.MEMBER));
+        // Asserted as a SHAPE rather than as the withdrawn text, so a rephrasing of the same idea fails
+        // too: no member rule may reach a person by following a link OUT of the caller's own rows.
+        for (String entity : new String[] {"Person", "Document"})
+            check("no member rule follows a link out of the caller's own rows (" + entity + ")",
+                  !String.valueOf(dql(entity, ChatReadScope.MEMBER)).contains("select accountPerson from"));
+        check("and the Document member rule is still exactly the two-armed account rule",
+              "person in (select id from Person where " + myAccountPeople + ")",
+              dql("Document", ChatReadScope.MEMBER));
+
         // THE ARM THAT WOULD FAIL SILENTLY. Most production grants are organisation-wide, and such a grant
         // binds CALLER_GRANTED_EVENTS EMPTY (confirmed by the 2026-11-25 production run). Written as
         // "event in CALLER_GRANTED_EVENTS" alone, the booking arm matches nothing for exactly the callers

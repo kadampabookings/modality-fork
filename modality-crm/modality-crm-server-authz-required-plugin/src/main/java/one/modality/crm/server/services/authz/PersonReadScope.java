@@ -113,16 +113,6 @@ final class PersonReadScope {
     }
 
     /**
-     * The people on the caller's own account: themselves, and whoever books with them.
-     *
-     * <p>The second arm is a subquery because {@code accountPerson.frontendAccount} is a path, and a path in
-     * a scope condition is refused at both injection points.
-     *
-     * <p>Package-private because {@code DocumentReadScope} reuses it verbatim: a member's bookings are the
-     * bookings OF these people, and the two rules must not be allowed to drift apart into two different
-     * answers to "who is on my account".
-     */
-    /**
      * The people on the bookings of the cart a guest was admitted for.
      *
      * <p><b>Needed, and not only for completeness.</b> Enforcement is per entity: {@code Person} is in
@@ -142,10 +132,62 @@ final class PersonReadScope {
     static final String MY_CART_PEOPLE =
         "id in (select person from Document where cart in (select id from Cart where uuid = CALLER_CART_UUID))";
 
+    /**
+     * The people on the caller's own account: themselves, and whoever books with them.
+     *
+     * <p>The second arm is a subquery because {@code accountPerson.frontendAccount} is a path, and a path in
+     * a scope condition is refused at both injection points.
+     *
+     * <p><b>Package-private because {@code DocumentReadScope} reuses it verbatim</b>, as
+     * {@code person in (select id from Person where <this>)}: a member's bookings are the bookings OF these
+     * people. The two must not drift into two different answers to "who is on my account". A third arm was
+     * added here on 2026-11-29 and withdrawn on 2026-11-30; the note below records why, and why it must not
+     * come back as part of THIS constant in particular.
+     *
+     * <p>(Until 2026-11-29 this javadoc sat one declaration too high and documented {@link #MY_CART_PEOPLE}
+     * instead. Noted because a comment attached to the wrong constant is worse than none: it reads as
+     * approval of whatever it happens to sit above.)
+     */
     static final String MY_ACCOUNT_PEOPLE =
         "frontendAccount=CALLER_ACCOUNT"
         + " or accountPerson in (select id from Person where frontendAccount=CALLER_ACCOUNT)";
 
+    /**
+     * <h3>THE ARM THAT IS NOT HERE, and why — written 2026-11-29, withdrawn 2026-11-30</h3>
+     *
+     * <p>{@code id in (select accountPerson from Person where frontendAccount=CALLER_ACCOUNT ...)} — the
+     * people the caller's own member rows are LINKED TO. It existed because {@code /members} selected
+     * {@code accountPerson.(id,firstName,lastName,email,frontendAccount)}, whose target sits on another
+     * account and so matches neither arm above. A select-list navigation compiles to a LEFT OUTER join
+     * ({@code DotSqlCompiler}: {@code dot.isOuterJoin() || o.clause == SqlClause.SELECT}), so the row
+     * survives with NULL columns while {@code accountPerson.id} survives the fk prune — and the page's
+     * classifier, reading {@code accountPersonId != null && accountPersonAccountId != null}, then
+     * reclassified every real authorisation as a plain direct member. <b>It hid a real authorisation rather
+     * than showing a false one</b>, on the screen whose job is to say who can read your bookings.
+     *
+     * <p><b>Why the arm was the wrong fix.</b> It granted the WHOLE person row where the page needed four
+     * display fields, and no {@code person} column is on {@code ClientReadSecrets}' read deny list:
+     * {@code passport}, {@code nationality}, {@code birthdate}, {@code street}, {@code phone},
+     * {@code gender_changed_date}. Measured on staging, 276 of the 1,381 people it newly exposed had a
+     * populated passport and nationality, and 1,326 a home address. The route to it was the ordinary
+     * invitation flow — invite an address, they approve "you may book for me", and their record is readable.
+     * They consented to booking, not to disclosure.
+     *
+     * <p><b>And it inverted the relationship.</b> A link means "that account may read the bookings made for
+     * THIS row": a grant over BOOKINGS, in one direction, saying nothing about either party reading the
+     * other's person record. The two arms above already express that correctly — the invitee reads the
+     * member row that represents them, never the inviter; the inviter reads their own account's rows, never
+     * the invitee's record. The withdrawn arm was the only thing that crossed that line.
+     *
+     * <p><b>What replaces it:</b> the classifier's question — "does this link point at another account?" —
+     * answered server-side with ids of rows the caller can already read, the shape
+     * {@code MembersWithOwnAccountEndpoint} describes as "nothing about the other account crosses the wire".
+     * Its input is {@code account_person_id}, which {@code ClientWriteSecrets} denies to clients and only
+     * four server rules write, so it is safe in the way {@code ClaimableMembersEndpoint} and
+     * {@code ManagerAccountOwnersEndpoint} are safe: derived input the caller cannot choose.
+     *
+     * <p>Do not re-add the arm without re-reading the security review of 2026-11-29.
+     */
     /**
      * The people a back office may read: whoever belongs to a centre it is granted, and whoever has booked
      * an event it is granted.
