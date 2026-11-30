@@ -386,7 +386,21 @@ public final class ModalityDeviceLoginAuthenticationGateway implements ServerAut
             // message. recover(), not otherwise(): this answers with a FAILED future, and otherwise() would
             // have wrapped one inside a succeeded one, so the caller would have been handed a Future as a
             // result instead of an error.
+            //
+            // AN ANSWER OF OUR OWN PASSES THROUGH UNCHANGED. Every gate above answers with a FAILED future,
+            // so all of them arrive here too -- and this used to replace each one with REFUSAL. That was
+            // invisible while every refusal said the same thing, and it silently undid the specific ones
+            // the moment they differed: the account-ineligible sentence was composed, logged, recorded in
+            // the audit table, and then thrown away one frame later. UNDELIVERED travelled the same path,
+            // which means a session that was minted but not delivered has been reported as "that code
+            // cannot be approved" -- the one falsehood its own note says must never be told.
+            //
+            // Matched by EQUALITY against this gateway's own constants, not by shape: a check for a
+            // leading bracket would hand a driver message to the caller the day one happened to start
+            // with it, which is the whole thing this recover exists to prevent.
             }).recover(e -> {
+                if (isOwnAnswer(e == null ? null : e.getMessage()))
+                    return Future.failedFuture(e);
                 Console.log("\u26a0\ufe0f " + LOG_PREFIX + "could not read the approving account: " + e);
                 return Future.failedFuture(REFUSAL);
             });
@@ -506,6 +520,21 @@ public final class ModalityDeviceLoginAuthenticationGateway implements ServerAut
     private Future<Object> refuse(String outcome, ModalityUserPrincipal approver,
                                   PendingDeviceLoginStore.Pending entry, String audience, String approverMethods) {
         return refuse(outcome, messageFor(outcome), approver, entry, audience, approverMethods);
+    }
+
+    /**
+     * Whether a failure is one of this gateway's own answers, which must reach the caller as written.
+     *
+     * <p>Exact equality, deliberately. The alternative — recognising the bracketed key by shape — would
+     * pass a database driver's message straight to the caller the first time one began with a bracket,
+     * and keeping that from happening is the entire purpose of the recover this guards.
+     */
+    static boolean isOwnAnswer(String message) {
+        return REFUSAL.equals(message)
+               || ACCOUNT_NOT_ELIGIBLE.equals(message)
+               || APPROVER_NOT_ALLOWED.equals(message)
+               || FACTOR_REQUIRED.equals(message)
+               || UNDELIVERED.equals(message);
     }
 
     /**
