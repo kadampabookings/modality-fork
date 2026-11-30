@@ -13,6 +13,7 @@ module modality.ecommerce.payment.server.gateway.authorizedotnet.plugin {
     requires modality.ecommerce.payment;
     requires modality.ecommerce.payment.server.gateway;
     requires org.apache.httpcomponents.client5.httpclient5;
+    requires org.apache.httpcomponents.core5.httpcore5;
     requires org.apache.log4j;
     requires org.slf4j;
     requires webfx.platform.ast;
