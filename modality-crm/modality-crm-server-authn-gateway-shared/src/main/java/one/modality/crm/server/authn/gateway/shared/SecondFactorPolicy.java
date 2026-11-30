@@ -27,11 +27,14 @@ import java.util.function.Consumer;
  *     in the boot log, not on a surprise.</li>
  * <li>{@code optional} — an account with a confirmed factor is asked for it on every back-office
  *     login; an account without one is not.</li>
- * <li>{@code required} (with a valid {@code requiredFrom}) — "setup first", from the deploy that sets it: an account
- *     with no approved factor gets a setup-only session and reaches nothing else of the back office until its first
- *     device is approved, which a super administrator must do ({@link #isFactorApprovalRequired}). Nobody is refused
- *     (David, 2026-11-07); {@code requiredFrom} is the date by which staff should have a device, after which an account
- *     without one counts as overdue. Without a valid date {@code required} behaves as {@code optional}.</li>
+ * <li>{@code required} (with a valid {@code requiredFrom}) — a GRACE PERIOD, then "setup first" (David, 2026-11-30).
+ *     From the deploy that sets it, an account's first device waits for a super administrator
+ *     ({@link #isFactorApprovalRequired}), an account holding an approved factor is asked for it, and an account
+ *     without one still works normally while the back office reminds it to set one up. From the account's DEADLINE
+ *     ({@link #deadlineFor}: the later of {@code requiredFrom} and the account's creation date plus
+ *     {@code graceDays}) an account with no approved factor gets a setup-only session and reaches nothing else of the
+ *     back office until its first device is approved. Nobody is refused (David, 2026-11-07). Without a valid date
+ *     {@code required} behaves as {@code optional}.</li>
  * </ul>
  *
  * <p><b>What "asked for" and "refused" mean in THIS build, which is less than the words suggest.</b>
@@ -66,7 +69,7 @@ public final class SecondFactorPolicy {
     private enum Mode {OFF, OPTIONAL, REQUIRED}
 
     // Written once per config load, read by every back-office login — volatile is the contract
-    private static volatile SecondFactorPolicy current = new SecondFactorPolicy(Mode.OFF, null, false);
+    private static volatile SecondFactorPolicy current = new SecondFactorPolicy(Mode.OFF, null, 0, false);
     private static final AtomicBoolean BOOTED = new AtomicBoolean();
     private static final AtomicBoolean LOADED = new AtomicBoolean();
     // Run after each config load, with the new policy — how the TOTP gateway learns that setup-first is in force and
@@ -75,14 +78,17 @@ public final class SecondFactorPolicy {
 
     private final Mode mode;
     private final LocalDate requiredFrom; // null unless `required` was given a parsable date
+    // Days an account created after requiredFrom still has to set up its device, from its creation date (0 = none)
+    private final int graceDays;
     // The first-factor approval switch, read here as well as by the passkey gateway's own config so that the TOTP
     // gateway, the status call and the approval queue all answer from one place. Same variable, same rule: only
     // "on" turns it on, so a typo lands on the behaviour that was already shipping.
     private final boolean factorApprovalRequired;
 
-    private SecondFactorPolicy(Mode mode, LocalDate requiredFrom, boolean factorApprovalRequired) {
+    private SecondFactorPolicy(Mode mode, LocalDate requiredFrom, int graceDays, boolean factorApprovalRequired) {
         this.mode = mode;
         this.requiredFrom = requiredFrom;
+        this.graceDays = graceDays;
         this.factorApprovalRequired = factorApprovalRequired;
     }
 
@@ -104,7 +110,7 @@ public final class SecondFactorPolicy {
                 Console.log(LOG_PREFIX + "⚠️ BACKOFFICE_SECOND_FACTOR=required but BACKOFFICE_SECOND_FACTOR_REQUIRED_FROM is unset or not an ISO date (e.g. 2026-11-01) — behaving as optional");
             Console.log(LOG_PREFIX + "First-factor approval: " + (policy.factorApprovalRequired
                 ? "on — an account's first passkey or authenticator app waits for a super administrator"
-                : policy.isSetupFirst()
+                : policy.isRequiredConfigured()
                 ? "on (forced by required) — an account's first passkey or authenticator app waits for a super administrator"
                 : "off — every new passkey or authenticator app is usable at once"));
             if (!policy.isOff())
@@ -167,12 +173,36 @@ public final class SecondFactorPolicy {
 
     private static SecondFactorPolicy fromConfig(Config config) {
         if (config == null)
-            return new SecondFactorPolicy(Mode.OFF, null, false);
+            return new SecondFactorPolicy(Mode.OFF, null, 0, false);
         Mode mode = parseMode(resolvedOrNull(config.getString("backofficePolicy")));
         // Only meaningful for `required`; parsed only there so a stale date cannot be read as a live one
         LocalDate requiredFrom = mode == Mode.REQUIRED ? parseDate(resolvedOrNull(config.getString("requiredFrom"))) : null;
+        int graceDays = requiredFrom == null ? 0 : parseGraceDays(resolvedOrNull(config.getString("graceDays")));
         boolean factorApprovalRequired = "on".equalsIgnoreCase(resolvedOrNull(config.getString("factorApproval")));
-        return new SecondFactorPolicy(mode, requiredFrom, factorApprovalRequired);
+        return new SecondFactorPolicy(mode, requiredFrom, graceDays, factorApprovalRequired);
+    }
+
+    /** For the checks: a policy as configuration would give it ({@code mode} = off | optional | required). */
+    static SecondFactorPolicy of(String mode, LocalDate requiredFrom, int graceDays) {
+        Mode m = parseMode(mode);
+        LocalDate date = m == Mode.REQUIRED ? requiredFrom : null;
+        return new SecondFactorPolicy(m, date, date == null ? 0 : graceDays, false);
+    }
+
+    /** A whole number of days from 0 to 365; anything else, unset included, is 0 (no per-account grace), said at boot. */
+    static int parseGraceDays(String value) {
+        if (value == null)
+            return 0;
+        try {
+            int days = Integer.parseInt(value.trim());
+            if (days >= 0 && days <= 365)
+                return days;
+        } catch (NumberFormatException ignored) {
+            // falls through to the log line below
+        }
+        Console.log(LOG_PREFIX + "⚠️ BACKOFFICE_SECOND_FACTOR_GRACE_DAYS=" + value + " is not a number of days from 0 to 365"
+                    + " — new accounts get no grace of their own");
+        return 0;
     }
 
     private static Mode parseMode(String value) {
@@ -215,21 +245,51 @@ public final class SecondFactorPolicy {
     }
 
     /**
-     * Whether setup-first is in force: `required` with a valid date, from the deploy that set it — NOT from the date.
-     * From that moment an account with no approved factor holds a setup-only back-office session (it may set up a
-     * device and nothing else), at every sign-in — the date never stops it (2026-11-07); it only marks who is overdue.
+     * Whether {@code required} is in force at all (with a valid date), from the deploy that set it: first devices wait
+     * for a super administrator, and each account has a deadline ({@link #deadlineFor}). Before its deadline an account
+     * without a device works normally and is reminded; from it, it gets the setup screen only
+     * ({@link #isSetupFirstFor}).
      */
-    public boolean isSetupFirst() {
+    public boolean isRequiredConfigured() {
         return mode == Mode.REQUIRED && requiredFrom != null;
     }
 
     /**
+     * The day by which this account must hold an approved device: the later of {@code requiredFrom} and its creation
+     * date plus {@code graceDays}, so that staff created after the date get their own grace. An account whose creation
+     * date is unknown (created before V0187) gets {@code requiredFrom}. Null when {@code required} is not in force.
+     */
+    public LocalDate deadlineFor(LocalDate accountCreated) {
+        if (!isRequiredConfigured())
+            return null;
+        if (accountCreated == null || graceDays == 0)
+            return requiredFrom;
+        LocalDate own = accountCreated.plusDays(graceDays);
+        return own.isAfter(requiredFrom) ? own : requiredFrom;
+    }
+
+    /**
+     * Whether an account created on {@code accountCreated} is past its deadline: from then on, with no approved device,
+     * it holds a setup-only session (it may set up a device and nothing else) at every sign-in. Nobody is refused
+     * (2026-11-07). Evaluated in the server's time zone; the deadline is a day.
+     */
+    public boolean isSetupFirstFor(LocalDate accountCreated) {
+        LocalDate deadline = deadlineFor(accountCreated);
+        return deadline != null && !LocalDate.now().isBefore(deadline);
+    }
+
+    /** The per-account grace, in days (0 unless {@code required} is in force and it was set). */
+    public int getGraceDays() {
+        return graceDays;
+    }
+
+    /**
      * Whether an account's first factor waits for a super administrator: {@code WEBAUTHN_BACKOFFICE_APPROVAL=on}, or
-     * setup-first. Under {@code required} an account without a device always gets the setup screen (no deadline refusal
-     * since 2026-11-07), so a password alone could otherwise add its own device and be in.
+     * {@code required} in force (grace period included). Under {@code required} an account without a device gets the
+     * setup screen (never a refusal, 2026-11-07), so a password alone could otherwise add its own device and be in.
      */
     public boolean isFactorApprovalRequired() {
-        return factorApprovalRequired || approvalRequiredElsewhere || isSetupFirst();
+        return factorApprovalRequired || approvalRequiredElsewhere || isRequiredConfigured();
     }
 
     // The passkey gateway's own reading of the same variable (webauthn.backofficeApproval): OR-ed in, so that if the two
@@ -286,8 +346,9 @@ public final class SecondFactorPolicy {
             case REQUIRED:
                 if (requiredFrom == null)
                     return "required WITHOUT a valid date — behaving as optional";
-                return "required — an account without an approved device gets the setup screen only (set up by "
-                       + requiredFrom + (isRequiredNow() ? ", passed: those accounts are overdue)" : ")");
+                return "required — accounts without an approved device are reminded until their deadline, then get the setup"
+                       + " screen only (set up by " + requiredFrom + (isRequiredNow() ? ", passed" : "")
+                       + (graceDays > 0 ? "; accounts created later get " + graceDays + " days of their own)" : ")");
             default:
                 return "off — the password alone opens the back office (enrolment stays available)";
         }

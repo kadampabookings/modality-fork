@@ -185,3 +185,4 @@ V0183__device_login_methods_width.sql
 V0184__payment_operations.sql
 V0185__security_watch_run.sql
 V0186__room_set_up_arriving_event_wins.sql
+V0187__backoffice_login_and_account_dates.sql

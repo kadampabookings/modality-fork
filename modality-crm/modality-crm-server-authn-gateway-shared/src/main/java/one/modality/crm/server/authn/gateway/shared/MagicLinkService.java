@@ -250,7 +250,12 @@ public final class MagicLinkService {
                         // `fromName` (e.g. "Kadampa Booking System") is carried via ModalityMailMessage
                         // so the provider can set Mail.from_name alongside Mail.from_email. Null means
                         // the caller didn't want a display name for this flow.
-                        return MailService.sendMail(new ModalityMailMessage(MailMessage.create(from, magicLink.getEmail(), subject, finalBody), modalityContext, fromName));
+                        // The link is keyed by the account's username; the mail goes to its mailbox. They differ only
+                        // for a back-office login (V0187), whose codes go to its owner's email — and to nobody when
+                        // that owner has none, rather than to a login that is not an address.
+                        return AccountMailbox.forUsername(magicLink.getEmail())
+                            .compose(to -> to == null ? Future.<Void>succeededFuture()
+                                : MailService.sendMail(new ModalityMailMessage(MailMessage.create(from, to, subject, finalBody), modalityContext, fromName)));
                     });
             });
     }

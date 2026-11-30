@@ -63,16 +63,17 @@ public final class FactorApprovalNotice {
     // The account's owner person: what the approver will phone, and where the owner's tripwire goes. Live persons
     // first, the account owner first, then the lowest id — the magic-link resolution's order.
     private static final String OWNER_SQL =
-        "SELECT p.first_name, p.last_name, p.phone, a.username, o.name" +
+        "SELECT p.first_name, p.last_name, p.phone, a.username, o.name, public.account_mailbox(a.id)" +
         "  FROM frontend_account a JOIN person p ON p.frontend_account_id = a.id" +
         "  LEFT JOIN organization o ON o.id = p.organization_id" +
         " WHERE a.id = $1 ORDER BY p.removed, p.owner DESC, p.id LIMIT 1";
 
     // Every PLATFORM super administrator except the requester's own account, with the address to write to: the login
-    // username, which IS an address the person controls, rather than the contact email anybody may have typed.
+    // username, which IS an address the person controls, rather than the contact email anybody may have typed — or,
+    // for a back-office login account (V0187), its owner's email, which an administrator set when creating it.
     // Platform only (V0167): they alone can approve, and the notice names a member of staff of any organization.
     private static final String SUPER_ADMINS_SQL =
-        "SELECT DISTINCT a.username FROM authorization_super_admin s" +
+        "SELECT DISTINCT public.account_mailbox(a.id) FROM authorization_super_admin s" +
         "  JOIN person p ON p.id = s.super_admin_id JOIN frontend_account a ON a.id = p.frontend_account_id" +
         " WHERE s.organization_id IS NULL AND p.removed IS NOT TRUE AND a.disabled IS NOT TRUE AND a.id <> $1";
 
@@ -92,12 +93,12 @@ public final class FactorApprovalNotice {
             if (owner.getRowCount() != 1)
                 return Future.succeededFuture();
             String first = string(owner, 0), last = string(owner, 1), phone = string(owner, 2), username = string(owner, 3),
-                organization = string(owner, 4);
+                organization = string(owner, 4), mailbox = string(owner, 5);
             String name = (nonNull(first) + " " + nonNull(last)).trim();
             String device = deviceText(kind, label);
             String when = ZonedDateTime.now(ZoneOffset.UTC).format(TIME);
             List<Future<?>> sends = new ArrayList<>();
-            sends.add(send(username, "A new sign-in device was added to your account",
+            sends.add(send(mailbox, "A new sign-in device was added to your account",
                 ownerBody(device, when, request.isPending())));
             if (request.isPending())
                 sends.add(RawSql.query(SUPER_ADMINS_SQL, account).compose(admins -> {
@@ -126,7 +127,7 @@ public final class FactorApprovalNotice {
                                        String authenticator, String when, FactorRequest.Resolved request) {
         StringBuilder rows = new StringBuilder();
         row(rows, "Person", name);
-        row(rows, "Sign-in email", username);
+        row(rows, "Signs in as", username);
         row(rows, "Phone on record", phone);
         row(rows, "Organisation", organization);
         row(rows, "Device", device);

@@ -6,6 +6,7 @@ import dev.webfx.platform.ast.AstArray;
 import dev.webfx.platform.ast.AstObject;
 import dev.webfx.platform.ast.json.Json;
 import dev.webfx.platform.async.Future;
+import dev.webfx.platform.scheduler.Scheduler;
 import dev.webfx.platform.conf.ConfigLoader;
 import dev.webfx.platform.console.Console;
 import dev.webfx.platform.util.Numbers;
@@ -159,6 +160,8 @@ public final class ModalityTotpAuthenticationGateway implements ServerAuthentica
         return dataSourceModel;
     }
 
+    private static final long SETUP_FIRST_SWEEP_PERIOD_MILLIS = 60 * 60 * 1000;
+
     @Override
     public void boot() {
         ConfigLoader.onConfigLoaded(CONFIG_PATH, TotpKeys::initFromConfig);
@@ -166,11 +169,16 @@ public final class ModalityTotpAuthenticationGateway implements ServerAuthentica
             // The request context (IP, place, browser) is kept 90 days at most — cleared at every boot as well as at
             // every decision, so it ages out even where nobody decides anything (staging, local)
             signInApprovals.clearOldContext();
-            // Setup first: once `required` is in force, no back-office session may stand on fewer factors than the
-            // rules now demand — see SignInApprovals.sweepUnprovenBackofficeSessions
-            if (policy.isSetupFirst())
+            // Setup first: once an account is past its deadline under `required`, none of its back-office sessions may
+            // stand on fewer factors than the rules now demand — see SignInApprovals.sweepUnprovenBackofficeSessions.
+            // Deadlines pass with no deploy and no config load (a grace period ends at midnight, David 2026-11-30),
+            // so the sweep also runs every hour; it is idempotent and quiet when nothing is due.
+            if (policy.isRequiredConfigured()) {
                 signInApprovals.sweepUnprovenBackofficeSessions();
+                signInApprovals.warnSuperAdminsWithoutFactor();
+            }
         });
+        Scheduler.schedulePeriodic(SETUP_FIRST_SWEEP_PERIOD_MILLIS, signInApprovals::sweepUnprovenBackofficeSessions);
     }
 
     // ===== authenticate path (the second step of a login whose password already passed) ==========

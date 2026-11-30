@@ -6,6 +6,7 @@ import dev.webfx.stack.session.state.ThreadLocalStateHolder;
 import dev.webfx.stack.session.state.StateAccessor;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -138,6 +139,42 @@ public final class SecondFactorAccess {
         Object[] statuses = approvedStatuses();
         return RawSql.query(COUNT_APPROVED_SQL, normaliseId(accountId), statuses[0], statuses[1])
             .map(result -> result.getRowCount() == 1 ? intValue(result.getValue(0, 0)) : 0);
+    }
+
+    // V0187's creation date, as a day in the database's time zone (null for accounts created before it)
+    private static final String ACCOUNT_CREATED_SQL =
+        "select to_char(creation_date, 'YYYY-MM-DD') from frontend_account where id = $1";
+
+    /**
+     * The account's creation day, or null when unknown (created before V0187) or unreadable. Null gives the EARLIEST
+     * deadline ({@link SecondFactorPolicy#deadlineFor}), so a read error errs towards setup, not towards grace.
+     */
+    public static Future<LocalDate> accountCreationDate(Object accountId) {
+        return RawSql.query(ACCOUNT_CREATED_SQL, normaliseId(accountId))
+            .map(result -> {
+                Object value = result.getRowCount() == 1 ? result.getValue(0, 0) : null;
+                return value == null ? null : LocalDate.parse(value.toString());
+            })
+            .otherwise(e -> null);
+    }
+
+    /** This account's set-up-by day under {@code required} ({@link SecondFactorPolicy#deadlineFor}), or null. */
+    public static Future<LocalDate> deadlineOf(Object accountId) {
+        SecondFactorPolicy policy = SecondFactorPolicy.get();
+        if (!policy.isRequiredConfigured())
+            return Future.succeededFuture(null);
+        return accountCreationDate(accountId).map(policy::deadlineFor);
+    }
+
+    /**
+     * Whether this account is past its deadline, so that without an approved factor it gets the setup screen only
+     * (David, 2026-11-30: a grace period, then mandatory). False when {@code required} is not in force.
+     */
+    public static Future<Boolean> isSetupFirstFor(Object accountId) {
+        SecondFactorPolicy policy = SecondFactorPolicy.get();
+        if (!policy.isRequiredConfigured())
+            return Future.succeededFuture(false);
+        return accountCreationDate(accountId).map(policy::isSetupFirstFor);
     }
 
     /** When the open enrolment window closes, or null when there is none. Fails closed: an error reads as none. */

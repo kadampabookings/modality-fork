@@ -47,6 +47,7 @@ import dev.webfx.stack.session.token.SessionFamilyStore;
 import dev.webfx.stack.session.token.SessionFamilyStoreRegistry;
 import one.modality.base.shared.entities.FrontendAccount;
 import one.modality.base.shared.entities.Person;
+import one.modality.crm.server.authn.gateway.shared.BackofficeLogins;
 import one.modality.crm.server.authn.gateway.shared.CredentialChangeProof;
 import one.modality.crm.server.authn.gateway.shared.FactorApprovalNotice;
 import one.modality.crm.server.authn.gateway.shared.FactorRequest;
@@ -396,7 +397,16 @@ public final class ModalityWebAuthnAuthenticationGateway implements ServerAuthen
                 // A back-office account from EITHER origin: passkeys are for staff, and the front office accepts one only
                 // so that a staff member whose password is closed can still reach it (2026-09-18). A member who somehow
                 // held a passkey signs in nowhere with it. The back-office origin's own checks follow unchanged.
-                return LoginPersonResolver.loadLiveLoginPersonForAccount(row.accountId(), true, dataSourceModel)
+                //
+                // Except a back-office LOGIN account (V0187, tsalden@manjushri): it holds no bookings of its own — the
+                // member of staff's front office is their email account — and is for the back office only, as the
+                // password and code paths already enforce. So the front office refuses it here too.
+                Future<Boolean> loginAccountOnFrontOffice = originIsBackoffice ? Future.succeededFuture(false)
+                    : EntityStore.create(dataSourceModel)
+                        .<FrontendAccount>executeQuery("select username from FrontendAccount where id=$1", row.accountId())
+                        .map(accounts -> !accounts.isEmpty() && BackofficeLogins.isLogin(accounts.get(0).getUsername()));
+                return loginAccountOnFrontOffice.compose(refused -> Boolean.TRUE.equals(refused) ? genericFailure()
+                    : LoginPersonResolver.loadLiveLoginPersonForAccount(row.accountId(), true, dataSourceModel))
                     .compose(userPerson -> {
                         if (userPerson == null)
                             return genericFailure();

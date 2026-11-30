@@ -41,6 +41,11 @@ public final class PasswordClosedNotice {
     public static Future<Void> send(String email, String lang) {
         if (Strings.isEmpty(email))
             return Future.succeededFuture();
+        // A back-office login (V0187) is not an address: the notice goes to its owner's email, or nowhere
+        return AccountMailbox.forUsername(email).compose(to -> Strings.isEmpty(to) ? Future.succeededFuture() : sendTo(to, lang));
+    }
+
+    private static Future<Void> sendTo(String email, String lang) {
         MailMessage message = MailMessage.create(MAIL_FROM, email, MAIL.renderSubject(lang), MAIL.renderBody(lang));
         ModalityContext context = new ModalityContext(1 /* default organizationId, as for the magic-link mails */, null, null, null);
         return MailService.sendMail(new ModalityMailMessage(message, context, MAIL_FROM_NAME))

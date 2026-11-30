@@ -63,8 +63,8 @@ public class DataProtectionGrantAlertCheck {
         check("details are read for exactly those rows, written as integers", details.contains("where s.id in (7,9) order by s.id"));
 
         // ── Reading a holder back ──
-        // Columns: seenId, accessId, personId, first, last, username, orgId, org, eventId, event, typeId, type, role, readOnly
-        QueryResult rows = new QueryResult(3, 14, new Object[] {
+        // Columns: seenId, accessId, personId, first, last, username, orgId, org, eventId, event, typeId, type, role, readOnly, mailbox
+        QueryResult rows = new QueryResult(3, 15, new Object[] {
             1, 2, 3,                                     // seen id
             10, 11, 12,                                  // access row
             100, 101, 102,                               // person
@@ -78,7 +78,8 @@ public class DataProtectionGrantAlertCheck {
             null, null, 4,                               // event type id
             null, null, "Festival",                      // event type
             "DPO", "DPO", "DPO",                         // role
-            false, false, true                           // read-only
+            false, false, true,                          // read-only
+            "ada@example.org", "office@kmc.org", null    // mailbox (V0187: a login's owner email)
         }, null);
         List<DataProtectionGrantAlert.Holder> read = DataProtectionGrantAlert.holders(rows);
         check("rows read back as holders", read.size() == 3 && read.get(0).personId() == 100 && read.get(2).organizationId() == 187);
@@ -86,6 +87,7 @@ public class DataProtectionGrantAlertCheck {
         check("scope: one event", read.get(1).scope().startsWith("Event #1839"));
         check("scope: an event type", read.get(2).scope().startsWith("Events of type #4"));
         check("a person with no name is named by id", read.get(2).name() == null);
+        check("the mailbox is read from its own column (a login account's owner email)", "office@kmc.org".equals(read.get(1).mailbox()));
 
         // ── The log line: what CloudWatch matches, ids only ──
         String line = read.get(0).logLine();
