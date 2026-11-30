@@ -100,23 +100,39 @@ final class PersonReadScope {
      * {@code WOULD SCOPE READ of Person under member} and production traffic can be read before anything
      * is narrowed. {@code staging} carries {@code Set.of("Person")} and has since 2026-11-25.
      *
-     * <p><b>This line therefore differs between the branches, and that is the point.</b> The deploys
-     * build from branches, so before this an ordinary staging → prod merge would have enforced
-     * {@code Person} in production silently, inside a merge nobody was reviewing for it. Diverging here
-     * turns that into a merge CONFLICT on this line, every time, which somebody has to resolve on
-     * purpose. Resolve it by keeping {@code Set.of()} until the flip is a decision of its own.
+     * <p><b>FLIPPED ON PROD 2026-11-30, as a decision and not as a merge artefact.</b> The line used to
+     * differ between the branches precisely so that an ordinary staging → prod merge could not enforce
+     * {@code Person} silently; it conflicted every time and somebody had to resolve it on purpose. That
+     * worked, on the day it mattered: the merge down of 2026-11-30 conflicted here, and the flip below
+     * was decided separately from the release it travelled in.
      *
-     * <p>What is still owed before that decision, as of 2026-11-27: the select-list finding of
-     * 2026-11-25 (a navigation in a SELECT list outer-joins, so an out-of-scope person NULLs its columns
-     * while {@code fk.id} is pruned and never scoped — the members page reads both to decide whether a
-     * link is an authorisation), and a day of the production census this deploy starts producing. The
-     * rest is discharged; {@code docs/security/person-read-rehearsal-runbook.md} tracks it.
+     * <p><b>The tripwire is therefore spent.</b> Both branches now read {@code Set.of("Person")}, so a
+     * merge no longer conflicts on this line and it protects nothing. If either branch is ever narrowed
+     * again, re-diverge the line FIRST.
+     *
+     * <p><b>What the gate asked for, and what was done.</b> The select-list finding of 2026-11-25 — a
+     * navigation in a SELECT list outer-joins, so an out-of-scope person NULLs its columns while
+     * {@code fk.id} is pruned and never scoped — was measured live on 2026-11-30 and closed: the members
+     * page stopped reading the linked person and asks {@code authorizedMemberLinks} instead. All four
+     * rehearsal identities were run (member with links, member without, anonymous, guest; the guest arm
+     * answers 1 for its own cart, which is the cart-keyed shape rather than the bounded-only one).
+     *
+     * <p><b>The 11,245 were ACCEPTED, not answered</b> — David, 2026-11-30. They remain reachable by a
+     * platform super administrator, whose {@code UNRESTRICTED} token gets no predicate at all, so they are
+     * invisible to ordinary back-office search rather than lost; the cost is that staff who do not know to
+     * ask may create a duplicate. {@code scripts/backfill-orphan-booking-person-links.sql} roughly halves
+     * the population the following day. {@code docs/security/person-read-rehearsal-runbook.md} tracks it.
+     *
+     * <p>The production census this deploy produces was NOT read for a day first, which the runbook's
+     * sequence asks for. Recorded as a known deviation rather than passed over: watch
+     * {@code READ_CENSUS_HOURS=2} after the deploy, and section 7e of
+     * {@code scripts/check-prod-logs-read-aspect.sh} for a caller kind nobody predicted.
      *
      * <p>Enforcement is per ENTITY, not per token, so this flips the member arm on and leaves the back
      * office unchanged only because {@link #conditionDql} returns null for it. If a back-office rule is
      * added here, adding it ENFORCES it in the same edit; that is the trap this note exists for.
      */
-    private static final Set<String> ENFORCED_ROOTS = Set.of();
+    private static final Set<String> ENFORCED_ROOTS = Set.of("Person");
 
     static boolean isEnforced(String entityName) {
         return ENFORCED_ROOTS.contains(entityName);

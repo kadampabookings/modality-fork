@@ -193,13 +193,18 @@ public class ChatReadScopeCheck {
         check("an entity no scope owns is not enforced either",
               !ChatReadScope.isEnforced("Organization"));
 
-        // ── PERSON, both arms, and STAGING ONLY ────────────────────────────────────────────────────────
-        // The same tripwire as the chat roots above, for the same reason: it must be changed deliberately,
-        // never drift. This one carries a second condition the chat ones do not — it must not reach the
-        // prod branch while the 11,245 persons it reaches by neither arm are undecided (re-measured
-        // 2026-11-29; 11,235 on 2026-10-19, so the population is stable rather than shrinking).
-        check("Person is enforced (staging only - see PersonReadScope)",
-              ChatReadScope.isEnforced("Person"));
+        // ── PERSON, both arms — ENFORCED ON BOTH BRANCHES SINCE 2026-11-30 ─────────────────────────────
+        // Flipped on prod the same day, deliberately and with the gate list discharged: the select-list
+        // defect measured and closed, the four reads behind endpoints, and all four rehearsal identities
+        // run (member with links, member without, anonymous, guest). The 11,245 persons this rule reaches
+        // by NEITHER arm were accepted as a known cost rather than answered — they stay reachable by a
+        // platform super administrator, whose UNRESTRICTED token gets no predicate at all, and
+        // scripts/backfill-orphan-booking-person-links.sql halves them the following day.
+        //
+        // The tripwire this line used to carry is spent: both branches now say Set.of("Person"), so a
+        // merge down no longer conflicts here. If either branch is ever narrowed again, re-diverge the
+        // line FIRST — a flag that agrees on both branches protects nothing.
+        check("Person is enforced", ChatReadScope.isEnforced("Person"));
         // TWO arms, and a third that was written on 2026-11-29 and withdrawn on 2026-11-30. The checks
         // below pin its ABSENCE, because it reads as an obvious fix and will be proposed again: the
         // /members page needs to know whether a link points at another account, and the shortest way to
@@ -238,8 +243,13 @@ public class ChatReadScopeCheck {
         // Until 2026-11-29 this root was in no read scope at all: a member, a centre operator and a
         // platform super administrator each counted all 294,713, and document carries 56 denormalised
         // person_ columns. Closing Person to a member never closed the copy of it living here.
-        check("Document is enforced (staging only - see DocumentReadScope)",
-              ChatReadScope.isEnforced("Document"));
+        // Enforced on prod from 2026-11-30, with Person. Worth recording how close this came to shipping
+        // by accident rather than by decision: DocumentReadScope does not exist on the old prod branch, so
+        // the merge down had no counterpart to conflict with and would have enforced this root silently
+        // inside an unrelated release. Person's tripwire held only because its line existed on BOTH
+        // branches. A new file has nothing to disagree with -- so a new enforced root needs its assertion
+        // written on the receiving branch BEFORE the merge, not after.
+        check("Document is enforced", ChatReadScope.isEnforced("Document"));
         check("a member reads the bookings of the people on their own account",
               "person in (select id from Person where frontendAccount=CALLER_ACCOUNT"
             + " or accountPerson in (select id from Person where frontendAccount=CALLER_ACCOUNT))",
@@ -333,10 +343,20 @@ public class ChatReadScopeCheck {
         // read Person with no predicate. Before the widening only UNRESTRICTED was reported, so the only evidence of
         // that gap would have been an absence in 7e - and an absence is precisely what was misread on
         // 20 Nov, two paragraphs up. Pinned so the report cannot be narrowed back without failing here.
+        //
+        // RE-AIMED on the merge down of 2026-11-30, because its literal had gone stale and was failing.
+        // It asserted "UNSCOPED READ", which was the truth while Person's back-office arm did not exist.
+        // GRANTED_PEOPLE was written on 2026-11-29, so the rule EXISTS on both branches now and the line
+        // reads "WOULD SCOPE READ" here and "SCOPING READ" on staging. Asserting the absence of UNSCOPED
+        // keeps the thing this probe was for — a root with a rule is REPORTED even when this caller gets
+        // no predicate — without making it a second enforcement tripwire: the two isEnforced assertions
+        // above already carry that decision, and one tripwire per decision is enough.
         logged.clear();
         ChatReadScope.INSTANCE.readScopeCondition("Person", ChatReadScope.BACKOFFICE);
-        check("a back office reading Person with no rule yet is REPORTED, not silently unscoped",
-              logged.size() == 1 && logged.get(0).contains("UNSCOPED READ of Person under backoffice"));
+        check("a back office reading Person is REPORTED, not silently unscoped",
+              logged.size() == 1
+              && logged.get(0).contains("READ of Person under backoffice")
+              && !logged.get(0).contains("UNSCOPED"));
 
         System.out.println(fail == 0 ? "\nALL " + pass + " PASS" : "\n" + fail + " FAILED");
         if (fail > 0)
