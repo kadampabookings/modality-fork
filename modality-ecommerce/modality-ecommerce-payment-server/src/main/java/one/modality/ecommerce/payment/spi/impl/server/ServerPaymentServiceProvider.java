@@ -1074,6 +1074,56 @@ public final class ServerPaymentServiceProvider implements PaymentServiceProvide
             DqlQueries.newQueryArgumentForDefaultDataSourceWithMetadata(CART_BOOKINGS_DQL, cartUuid));
     }
 
+    /**
+     * How many bookings the cart holds, split by whether they are cancelled.
+     *
+     * <p>UNFILTERED ON PURPOSE, and this is the one query here that must stay that way. It is the cart
+     * page's existence question, which has to separate "no cart carries that uuid" from "a cart whose
+     * bookings are all cancelled" — so neither {@code !cancelled} nor an event-state conjunct belongs in
+     * it. {@link #CART_BOOKINGS_DQL} carries both, which is exactly why that one cannot answer this.
+     *
+     * <p>Two rows at most, by {@code cancelled}. Counting in the database rather than returning rows is
+     * what keeps the disclosure to two integers: the client probe this replaces returned a row per
+     * booking, carrying document ids.
+     *
+     * <p>No {@code limit}: an aggregate with a {@code group by} returns one row per distinct value and
+     * {@code cancelled} is a boolean, so the result is bounded by the column's own domain regardless of
+     * how large the cart is.
+     */
+    static final String CART_SUMMARY_DQL =
+        "select cancelled, count(1) as n from Document where cart.uuid=$1 group by cancelled";
+
+    @Override
+    public Future<QueryResult> loadCartSummary(LoadCartBookingsArgument argument) {
+        String cartUuid = argument == null ? null : argument.cartUuid();
+        // WITHOUT metadata, unlike loadCartBookings above. That one sends the entity mapping because its
+        // caller rebuilds Documents from the rows; this returns two aggregate columns that belong to no
+        // entity, so the mapping would be weight on the wire for a reply of at most two rows.
+        return QueryService.executeQuery(
+                DqlQueries.newQueryArgumentForDefaultDataSource(CART_SUMMARY_DQL, cartUuid))
+            // AND THE MAPPING IS CLEARED HERE, because asking for no metadata does not remove it.
+            // DqlQueryInterceptorInitializer attaches the entity mapping to the in-memory QueryResult
+            // ALWAYS and says so: the wire-level "ship it or strip it" decision is taken downstream, in
+            // ExecuteQueryMethodEndpoint for one-shot client queries and in the push provider for
+            // subscriptions. A bus endpoint that returns the QueryResult itself, as this one and
+            // loadCartBookings do, passes neither of those, so the mapping would ship.
+            //
+            // It matters because of which side wins on the client: queryResultToRows derives its column
+            // names from the entity mapping FIRST and falls back to the SQL names only for the gaps. So
+            // with a mapping attached, `cancelled` could arrive named after a field path, or as "id" if
+            // the mapping claims that column as the primary key, and readCartSummary would read
+            // undefined for a column that is present. That is this page's original fault in a new
+            // costume -- counts that are there, read as absent, and a live booking link reported dead.
+            //
+            // Cleared rather than worked around on the client, so the reply means exactly one thing:
+            // two columns named by the statement, `cancelled` and `n`.
+            .map(result -> {
+                if (result != null)
+                    result.setEntityMapping(null);
+                return result;
+            });
+    }
+
     /** The alias the document id arrives under, named once because the query and the reader must agree. */
     static final String ATTENDANCE_DOCUMENT_ALIAS = "documentId";
 

@@ -41,6 +41,11 @@ public final class PaymentService {
         return getProvider().loadCartBookings(argument);
     }
 
+    /** How many bookings a cart holds and how many are cancelled; takes the same cart-uuid argument. */
+    public static Future<QueryResult> loadCartSummary(LoadCartBookingsArgument argument) {
+        return getProvider().loadCartSummary(argument);
+    }
+
     // Internal server-side method only (no serialization support)
 
     public static Future<Map<String, String>> loadPaymentGatewayParameters(Object paymentId, boolean live) {
