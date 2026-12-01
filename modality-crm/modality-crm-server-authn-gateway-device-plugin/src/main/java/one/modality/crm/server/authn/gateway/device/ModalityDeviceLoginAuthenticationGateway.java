@@ -106,6 +106,35 @@ public final class ModalityDeviceLoginAuthenticationGateway implements ServerAut
      * only its delivery failed. Telling the approver "that code cannot be approved" would be false, and
      * would leave a live session nobody had been told about.
      */
+    /**
+     * Refusals the APPROVER can act on, and which therefore say what is wrong.
+     *
+     * <h3>Why these three may be specific while the other two may not</h3>
+     *
+     * <p>{@link #REFUSAL} covers a code that is unknown or lapsed, and it must go on covering both: the
+     * pending store's own note says an expiry must read like an unknown code, "or it confirms to a
+     * guesser that a code was once real". Those messages are about a SECRET, and the person reading them
+     * may not be the one who asked for it.
+     *
+     * <p>These three are about the APPROVER, who by this point is authenticated as themselves — every
+     * gate below runs after the principal check, and an unauthenticated caller still gets the generic
+     * refusal. Telling somebody something about their own account and their own session leaks nothing,
+     * and withholding it told them to go and check a code that was perfectly correct. The whole flow was
+     * refused for twenty minutes over a nine-person account while the page said "check the code".
+     */
+    static final String ACCOUNT_NOT_ELIGIBLE =
+        "[DeviceLoginAccountNotEligible] This account cannot approve a device login. It needs device login"
+        + " enabled and must belong to exactly one person — a shared or household account cannot say who"
+        + " the session would be for.";
+
+    static final String APPROVER_NOT_ALLOWED =
+        "[DeviceLoginApproverNotAllowed] This session cannot approve a device login. A session that is"
+        + " viewing as somebody else, or that was itself approved on a device, may not approve one.";
+
+    static final String FACTOR_REQUIRED =
+        "[DeviceLoginFactorRequired] Prove your second factor in this tab, then approve again. A tab that"
+        + " was already open does not count — approving a device asks for it again on purpose.";
+
     static final String UNDELIVERED =
         "[DeviceLoginUndelivered] The session was created but could not be delivered to the device. End it"
         + " from the sign-in security page, and have the device ask for a new code.";
@@ -332,7 +361,9 @@ public final class ModalityDeviceLoginAuthenticationGateway implements ServerAut
                 return requiresFreshFactorProof(accountId, approverRunId, approverBackoffice)
                     .compose((Boolean refused) -> {
                         if (refused)
-                            return refuse(REFUSED_APPROVER, approver, null, null, methods);
+                            // Its own message, though it shares an audit outcome with (a) and (b): those
+                            // say "not this session, ever", this one says "not yet, and here is how".
+                            return refuse(REFUSED_APPROVER, FACTOR_REQUIRED, approver, null, null, methods);
 
                         // (e) Only now consume the code. Atomic, so exactly one approval may ever mint.
                         long now = System.currentTimeMillis();
@@ -355,7 +386,21 @@ public final class ModalityDeviceLoginAuthenticationGateway implements ServerAut
             // message. recover(), not otherwise(): this answers with a FAILED future, and otherwise() would
             // have wrapped one inside a succeeded one, so the caller would have been handed a Future as a
             // result instead of an error.
+            //
+            // AN ANSWER OF OUR OWN PASSES THROUGH UNCHANGED. Every gate above answers with a FAILED future,
+            // so all of them arrive here too -- and this used to replace each one with REFUSAL. That was
+            // invisible while every refusal said the same thing, and it silently undid the specific ones
+            // the moment they differed: the account-ineligible sentence was composed, logged, recorded in
+            // the audit table, and then thrown away one frame later. UNDELIVERED travelled the same path,
+            // which means a session that was minted but not delivered has been reported as "that code
+            // cannot be approved" -- the one falsehood its own note says must never be told.
+            //
+            // Matched by EQUALITY against this gateway's own constants, not by shape: a check for a
+            // leading bracket would hand a driver message to the caller the day one happened to start
+            // with it, which is the whole thing this recover exists to prevent.
             }).recover(e -> {
+                if (isOwnAnswer(e == null ? null : e.getMessage()))
+                    return Future.failedFuture(e);
                 Console.log("\u26a0\ufe0f " + LOG_PREFIX + "could not read the approving account: " + e);
                 return Future.failedFuture(REFUSAL);
             });
@@ -474,10 +519,43 @@ public final class ModalityDeviceLoginAuthenticationGateway implements ServerAut
     /** Records the refusal, then fails with the one message every refusal shares. */
     private Future<Object> refuse(String outcome, ModalityUserPrincipal approver,
                                   PendingDeviceLoginStore.Pending entry, String audience, String approverMethods) {
+        return refuse(outcome, messageFor(outcome), approver, entry, audience, approverMethods);
+    }
+
+    /**
+     * Whether a failure is one of this gateway's own answers, which must reach the caller as written.
+     *
+     * <p>Exact equality, deliberately. The alternative — recognising the bracketed key by shape — would
+     * pass a database driver's message straight to the caller the first time one began with a bracket,
+     * and keeping that from happening is the entire purpose of the recover this guards.
+     */
+    static boolean isOwnAnswer(String message) {
+        return REFUSAL.equals(message)
+               || ACCOUNT_NOT_ELIGIBLE.equals(message)
+               || APPROVER_NOT_ALLOWED.equals(message)
+               || FACTOR_REQUIRED.equals(message)
+               || UNDELIVERED.equals(message);
+    }
+
+    /**
+     * What the approver is told. The audit outcome and the sentence are separate on purpose: (a), (b) and
+     * (d) all record REFUSED_APPROVER, because that is what happened, while (d) alone can be acted on.
+     */
+    static String messageFor(String outcome) {
+        if (REFUSED_NOT_ENABLED.equals(outcome))
+            return ACCOUNT_NOT_ELIGIBLE;
+        if (REFUSED_APPROVER.equals(outcome))
+            return APPROVER_NOT_ALLOWED;
+        // REFUSED_CODE and REFUSED_EXPIRED, which must stay indistinguishable from each other.
+        return REFUSAL;
+    }
+
+    private Future<Object> refuse(String outcome, String clientMessage, ModalityUserPrincipal approver,
+                                  PendingDeviceLoginStore.Pending entry, String audience, String approverMethods) {
         Console.log(LOG_PREFIX + "refused (" + outcome + ")");
         return record(outcome, approver == null ? null : approver.getUserAccountId(), entry, audience, null,
                       approverMethods)
-            .compose(ignored -> Future.failedFuture(REFUSAL));
+            .compose(ignored -> Future.failedFuture(clientMessage));
     }
 
     /**

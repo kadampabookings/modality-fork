@@ -1,6 +1,7 @@
 package one.modality.ecommerce.payment.spi.impl.remote;
 
 import dev.webfx.platform.async.Future;
+import dev.webfx.stack.db.query.QueryResult;
 import dev.webfx.stack.com.bus.call.BusCallService;
 import one.modality.ecommerce.payment.*;
 import one.modality.ecommerce.payment.buscall.PaymentServiceBusAddress;
@@ -36,6 +37,11 @@ public class RemotePaymentServiceProvider implements PaymentServiceProvider {
     @Override
     public Future<ResumePaymentResult> resumePayment(ResumePaymentArgument argument) {
         return BusCallService.call(PaymentServiceBusAddress.RESUME_PAYMENT_METHOD_ADDRESS, argument);
+    }
+
+    @Override
+    public Future<QueryResult> loadCartBookings(LoadCartBookingsArgument argument) {
+        return BusCallService.call(PaymentServiceBusAddress.LOAD_CART_BOOKINGS_METHOD_ADDRESS, argument);
     }
 
     // Internal server-side method only (no serialisation support)

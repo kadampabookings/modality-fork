@@ -30,6 +30,8 @@
         <provider interface="dev.webfx.stack.com.serial.spi.SerialCodec">one.modality.ecommerce.payment.buscall.serial.ResumePaymentArgumentSerialCodec</provider>
         <provider interface="dev.webfx.stack.com.serial.spi.SerialCodec">one.modality.ecommerce.payment.buscall.serial.ResumePaymentBookingSerialCodec</provider>
         <provider interface="dev.webfx.stack.com.serial.spi.SerialCodec">one.modality.ecommerce.payment.buscall.serial.ResumePaymentResultSerialCodec</provider>
+        <provider interface="dev.webfx.stack.com.bus.call.spi.BusCallEndpoint">one.modality.ecommerce.payment.buscall.LoadCartBookingsMethodEndpoint</provider>
+        <provider interface="dev.webfx.stack.com.serial.spi.SerialCodec">one.modality.ecommerce.payment.buscall.serial.LoadCartBookingsArgumentSerialCodec</provider>
     </providers>
 
 </project>

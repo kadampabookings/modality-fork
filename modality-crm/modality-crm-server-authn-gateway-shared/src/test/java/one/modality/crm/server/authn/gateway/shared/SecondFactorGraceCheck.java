@@ -49,6 +49,34 @@ public class SecondFactorGraceCheck {
         SecondFactorPolicy noDate = SecondFactorPolicy.of("required", null, 14);
         check("required without a date is not in force", !noDate.isRequiredConfigured() && noDate.deadlineFor(null) == null);
 
+        // A new login's first device, approved at once inside its own grace days (David, 2026-12-01)
+        check("a login created today is inside its own grace", passed.isWithinOwnGrace(today));
+        check("...and on its 14th day (created 13 days ago)", passed.isWithinOwnGrace(today.minusDays(13)));
+        check("...but not from creation + 14 days", !passed.isWithinOwnGrace(today.minusDays(14)));
+        check("an unknown creation date has no window", !passed.isWithinOwnGrace(null));
+        check("no grace days, no window", !noGrace.isWithinOwnGrace(today));
+        check("optional has no window", !optional.isWithinOwnGrace(today));
+        check("the window does not wait for the set-up-by date", grace.isWithinOwnGrace(today.minusDays(3)));
+
+        SecondFactorAccess.FirstDeviceFacts eligible = new SecondFactorAccess.FirstDeviceFacts(true, true, today.minusDays(2), false, false);
+        check("a new login's first device is approved at once", FactorRequest.autoApprovesFirstDevice(passed, eligible));
+        check("...not for an email account",
+            !FactorRequest.autoApprovesFirstDevice(passed, new SecondFactorAccess.FirstDeviceFacts(false, true, today, false, false)));
+        check("...not for a login a centre administrator created",
+            !FactorRequest.autoApprovesFirstDevice(passed, new SecondFactorAccess.FirstDeviceFacts(true, false, today, false, false)));
+        check("...not for a super administrator",
+            !FactorRequest.autoApprovesFirstDevice(passed, new SecondFactorAccess.FirstDeviceFacts(true, true, today, true, false)));
+        check("...not when any device was ever on record",
+            !FactorRequest.autoApprovesFirstDevice(passed, new SecondFactorAccess.FirstDeviceFacts(true, true, today, false, true)));
+        check("...not after the window",
+            !FactorRequest.autoApprovesFirstDevice(passed, new SecondFactorAccess.FirstDeviceFacts(true, true, today.minusDays(20), false, false)));
+        check("...not without a creation date",
+            !FactorRequest.autoApprovesFirstDevice(passed, new SecondFactorAccess.FirstDeviceFacts(true, true, null, false, false)));
+        check("...not without grace days", !FactorRequest.autoApprovesFirstDevice(noGrace, eligible));
+        check("...not under optional", !FactorRequest.autoApprovesFirstDevice(optional, eligible));
+        check("...not on a failed read", !FactorRequest.autoApprovesFirstDevice(passed, SecondFactorAccess.FirstDeviceFacts.NOT_ELIGIBLE));
+        check("...not on no facts", !FactorRequest.autoApprovesFirstDevice(passed, null));
+
         check("grace days parse", SecondFactorPolicy.parseGraceDays(" 14 ") == 14);
         check("unset grace days are 0", SecondFactorPolicy.parseGraceDays(null) == 0);
         check("negative grace days are 0", SecondFactorPolicy.parseGraceDays("-3") == 0);

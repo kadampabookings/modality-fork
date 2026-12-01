@@ -265,6 +265,22 @@ final class PersonReadScope {
             return MY_CART_PEOPLE;
         if (ChatReadScope.BACKOFFICE.equals(scopeToken))
             return GRANTED_PEOPLE;
+        if (ChatReadScope.ANONYMOUS.equals(scopeToken))
+            // A caller with no principal reads no person. This is NOT a new narrowing: it is what the
+            // member rules already did for them by binding a null CALLER_ACCOUNT, now said rather than
+            // implied — so this root's behaviour is unchanged by the 2026-11-30 anonymous fix, which
+            // restores Document and deliberately nothing else.
+            //
+            // It is also not covered by NoPrincipalReadPolicy, which closes Person as a ROOT. The reads
+            // this governs are the NAVIGATIONS a root test cannot see — `select person.firstName from
+            // Document where cart.uuid=$1` — and keeping them closed is what stops the email oracle that
+            // CLOSED_ROOTS exists for being reopened one hop away, now that Document answers bounded
+            // reads again.
+            //
+            // Reached by a direct call only: ChatReadScope's anonymous branch answers NOTHING for every
+            // root it owns, Person included, so the two agree by construction. This line is here so that
+            // a direct call cannot disagree with it.
+            return ChatReadScope.NOTHING;
         // UNRESTRICTED reads everything by design, and gets no predicate at all.
         return null;
     }

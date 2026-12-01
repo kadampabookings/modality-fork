@@ -145,6 +145,43 @@ public class ChatReadScopeCheck {
             check("a guest is member-like outside the cart roots (" + entity + ")",
                   dql(entity, ChatReadScope.MEMBER), dql(entity, ChatReadScope.GUEST));
 
+        // ── History: the booking audit trail, which is also the event-sourced booking stream ───────────
+        // `changes` is what ServerDocumentServiceProvider replays to rebuild a booking, so every value a
+        // booking ever held passes through this table, plus two 1024-char free-text columns. The
+        // anonymiser truncates it whole. Unscoped until now.
+        check("a back office reads the history of bookings in its granted events, through the booking",
+              "document in (select id from Document where event in (select id from Event"
+              + " where id in CALLER_GRANTED_EVENTS or organization in CALLER_GRANTED_ORGANIZATIONS))",
+              dql("History", ChatReadScope.BACKOFFICE));
+
+        // NOTHING rather than a narrower predicate, because no front-office client statement reads this
+        // root at all -- the front office rebuilds a booking through the server document service, which
+        // carries its own ownership check and which no client scope reaches.
+        for (String scope : new String[] {ChatReadScope.MEMBER, ChatReadScope.GUEST, ChatReadScope.ANONYMOUS})
+            check("a " + scope + " reads no history at all", ChatReadScope.NOTHING, dql("History", scope));
+
+        // THE RULE THAT MUST NEVER BE "WHO ACTED". History records who made a change; an append-only log
+        // cannot revoke, so keying a read on the actor hands a staff member a permanent claim on every
+        // booking they ever touched. The /resume-payment arm was written that way and had to be moved to
+        // accountCanAccessPersonOrders. Asserted as the absence of the terms, because -- like the guest
+        // email rule above -- the wrong version is the one that reads naturally.
+        check("the back-office rule keys on the booking, never on who acted",
+              !dql("History", ChatReadScope.BACKOFFICE).contains("username")
+              && !dql("History", ChatReadScope.BACKOFFICE).contains("userPerson")
+              && !dql("History", ChatReadScope.BACKOFFICE).contains("CALLER_PERSON"));
+
+        // A scope condition that NAVIGATES is refused when its entity was reached by a join, so the rule
+        // has to go through a subquery and not through document.event.
+        check("and reaches the event by subquery, never by navigating from the history row",
+              !dql("History", ChatReadScope.BACKOFFICE).contains("document."));
+
+        // OBSERVED, NOT ENFORCED -- and this assertion is the tripwire. staging truncates `history`, so
+        // the rehearsal that cleared Person and Document cannot be run for this root and the evidence has
+        // to come from the production census. Flipping it must break this line, so that the flip is a
+        // decision somebody takes rather than something a merge carries.
+        check("History is OBSERVED, not enforced: flipping it must come back through this check",
+              !ChatReadScope.isEnforced("History"));
+
         // ── Everything else is untouched ─────────────────────────────────────────────────────────────────
         check("an entity no scope owns still has no rule", dql("Organization", ChatReadScope.MEMBER) == null);
         check("and an unknown scope scopes nothing, rather than guessing",
@@ -271,6 +308,59 @@ public class ChatReadScopeCheck {
               ChatReadScope.logLine("Conversation", ChatReadScope.MEMBER).contains("SCOPING READ"));
         check("and one outside the flip still reports WOULD SCOPE, so ONE census tells them apart per root",
               ChatReadScope.logLine("ChatPresence", ChatReadScope.MEMBER).contains("WOULD SCOPE READ"));
+
+        // ── The anonymous arm (2026-11-30) ─────────────────────────────────────
+        // A caller with no usable principal fell through to MEMBER, whose rules bind a null
+        // CALLER_ACCOUNT. While nothing was enforced the accident looked like a decision; once Document
+        // was enforced it emptied /pay-cart, which reads `from Document where cart.uuid=$1` with nobody
+        // signed in. Measured anonymously on staging: `count(1) from MoneyTransfer where document.id
+        // != null` answered 487,561 (the pruned fk, never scoped) and `where document.ref != null`
+        // answered 0.
+
+        // THE ONE THAT WOULD HAVE CAUGHT THE NEAR-MISS, and it is the assertion this block was first
+        // written with INVERTED. Document answered null for the length of one security review, on the
+        // argument that NoPrincipalReadPolicy's bounded-only arm was already this caller's control for
+        // this root. It is not: that arm is keyed on the statement's ROOT, and a scope condition is
+        // injected at the JOIN as well — so `select document.person_passport from MoneyTransfer` would
+        // have run unscoped for a caller with no session. NO root this provider owns may answer null
+        // here, and Document least of all, because it is the one every unscoped root navigates into.
+        for (String entity : new String[] {"Document", "Person", "Conversation", "ChatMessage",
+                                           "ChatMessageReaction", "ConversationParticipant",
+                                           "ChatPresence"})
+            check("an anonymous caller gets a RULE for " + entity + ", never a free pass",
+                  dql(entity, ChatReadScope.ANONYMOUS) != null);
+
+        // And the rule is NOTHING — explicitly, not a member rule left to bind a null caller term.
+        // The answer is the same empty one a member rule gave by arithmetic; what is asserted here is
+        // that it no longer depends on that arithmetic.
+        for (String entity : new String[] {"Document", "Person", "Conversation", "ChatMessage",
+                                           "ChatMessageReaction", "ConversationParticipant",
+                                           "ChatPresence"})
+            check("an anonymous caller reads no " + entity + ", said rather than implied",
+                  ChatReadScope.NOTHING, dql(entity, ChatReadScope.ANONYMOUS));
+
+        // THE REGRESSION THIS BLOCK EXISTS FOR, and it is the opposite of the guest arm's. There, a
+        // missing branch would have WIDENED a guest to everything. Here, a branch written one line too
+        // broadly narrows an anonymous visitor to nothing — and the public booking site is nothing but
+        // anonymous visitors, so Event answering a rule would take the whole front office down.
+        for (String entity : new String[] {"Event", "Organization", "Site", "MoneyTransfer"})
+            check("a root this provider does not own stays unscoped for a visitor (" + entity + ")",
+                  dql(entity, ChatReadScope.ANONYMOUS) == null);
+
+        // NOTHING must be a LOCAL test that matches no row: no navigation (both injection points refuse
+        // one), and no caller term — a rule that bound CALLER_ANYTHING would be the accident again,
+        // wearing the new name.
+        check("NOTHING takes no path and names no caller term",
+              !ChatReadScope.NOTHING.matches(".*\\b[a-z][A-Za-z]*\\.[a-z].*")
+              && !ChatReadScope.NOTHING.contains("CALLER_"));
+
+        // The four tokens must stay four. Two that compared equal would serve one caller's compiled sql
+        // to another, since compiled sql is cached per (statement, token).
+        check("anonymous is its own token",
+              !ChatReadScope.ANONYMOUS.equals(ChatReadScope.MEMBER)
+              && !ChatReadScope.ANONYMOUS.equals(ChatReadScope.GUEST)
+              && !ChatReadScope.ANONYMOUS.equals(ChatReadScope.BACKOFFICE)
+              && !ChatReadScope.ANONYMOUS.equals(ChatReadScope.UNRESTRICTED));
 
         // ── The token names the CALLER, not the feature ──────────────────────────────────────────────────
         // It is issued for every client read, chat or not, and selects per-entity rules. A feature-named

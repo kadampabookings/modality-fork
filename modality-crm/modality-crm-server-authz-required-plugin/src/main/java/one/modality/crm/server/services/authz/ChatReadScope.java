@@ -5,6 +5,7 @@ import dev.webfx.stack.db.query.ClientScopeToken;
 import dev.webfx.stack.orm.datasourcemodel.service.DataSourceModelService;
 import dev.webfx.stack.orm.dql.sqlcompiler.ClientReadScope;
 import dev.webfx.stack.orm.expression.Expression;
+import dev.webfx.stack.session.state.LogoutUserId;
 import dev.webfx.stack.session.state.ThreadLocalStateHolder;
 import one.modality.crm.shared.services.authn.ModalityGuestPrincipal;
 import one.modality.crm.shared.services.authn.ModalityUserPrincipal;
@@ -143,14 +144,16 @@ final class ChatReadScope implements ClientReadScope.Provider, ClientScopeToken.
     static boolean isEnforced(String entityName) {
         return ENFORCED_ROOTS.contains(entityName)
                || PersonReadScope.isEnforced(entityName)
-               || DocumentReadScope.isEnforced(entityName);
+               || DocumentReadScope.isEnforced(entityName)
+               || HistoryReadScope.isEnforced(entityName);
     }
 
     /** Any root enforced, here or in a delegate: what the token and the refusal seam derive from. */
     private static boolean enforcesAnything() {
         return !ENFORCED_ROOTS.isEmpty()
                || PersonReadScope.enforcesAnything()
-               || DocumentReadScope.enforcesAnything();
+               || DocumentReadScope.enforcesAnything()
+               || HistoryReadScope.enforcesAnything();
     }
 
     /** True while any root is still only reported — kept for the checks and the boot line. */
@@ -207,6 +210,61 @@ final class ChatReadScope implements ClientReadScope.Provider, ClientScopeToken.
      * in {@code DocumentReadScope}, and the two must not be separated.
      */
     static final String GUEST = "guest";
+    /**
+     * A caller with no usable principal: never signed in, or signed out with a page still open.
+     *
+     * <p><b>A token of its own for the reason {@link #GUEST} needed one, one identity over.</b> Until
+     * 2026-11-30 such a caller fell through to {@link #MEMBER}, whose rules bind {@code CALLER_ACCOUNT} —
+     * null for them, so every rule matched nothing. While nothing was enforced that accident was
+     * indistinguishable from a decision. The moment {@code Document} was enforced it became a refusal.
+     *
+     * <p><b>Measured anonymously on staging, 2026-11-30</b>, two statements over the same rows one hop
+     * apart: {@code count(1) from MoneyTransfer where document.id != null} answered <b>487,561</b> — the
+     * pruned foreign key, which registers no join and is never scoped — and
+     * {@code … where document.ref != null} answered <b>0</b>. The database says 487,561. What it cost:
+     * {@code /pay-cart/:cartUuid} reads {@code from Document where cart.uuid=$1} with nobody signed in by
+     * design, so it rendered an empty cart on a live payment page.
+     *
+     * <p><b>This caller is not "a member who happens to match nothing", and saying so is the whole of
+     * the change.</b> Every rule under {@link #MEMBER} names {@code CALLER_ACCOUNT} or
+     * {@code CALLER_PERSON} and so matches nothing for them by arithmetic rather than by intent. The
+     * answer this token gives is the SAME empty answer; what it adds is that the answer no longer
+     * depends on a caller term happening to bind null. An arm added to a member rule and not keyed on
+     * the caller would otherwise widen an unauthenticated reader by inheritance, silently.
+     *
+     * <p><b>What it deliberately does NOT do: repair {@code /pay-cart}.</b> Making it do so was tried,
+     * by answering null for {@code Document} here so that only {@code NoPrincipalReadPolicy}'s
+     * bounded-only arm governed this caller, and the security review of 2026-11-30 refused it. That arm
+     * is keyed on the statement's ROOT while a scope condition is injected at the JOIN as well, so
+     * delegating to it left {@code select document.person_passport from MoneyTransfer} unscoped for a
+     * caller holding no session. {@code DocumentReadScope.conditionDql} keeps the argument, the
+     * measurement and the general rule it cost: a control may only be delegated to an arm that can see
+     * the thing being delegated.
+     *
+     * <p>{@code /pay-cart}'s authorisation is the cart uuid IN ITS STATEMENT, which no caller-keyed
+     * scope can test. It belongs to an identity — the {@link #GUEST} arm is exactly this rule keyed on
+     * the cart a link names, and {@code /cart/:uuid} already signs in that way — or to a server
+     * endpoint, as resume-payment's primary path already does. That decision is open; this token does
+     * not prejudge it, and the page stays broken until it is taken.
+     */
+    static final String ANONYMOUS = "anonymous";
+
+    /**
+     * A rule matching no row, for a caller who may read none of an entity.
+     *
+     * <p><b>Explicit, rather than a member rule left to bind null.</b> Every {@link #MEMBER} rule names
+     * {@code CALLER_ACCOUNT} or {@code CALLER_PERSON}, which bind null for a caller with no principal, so
+     * they already match nothing — and relying on that is exactly the defect {@link #ANONYMOUS} records.
+     * A rule that says what it means cannot later be read as the other thing.
+     *
+     * <p>{@code id=null} rather than a boolean literal, which the grammar does not carry. It is never true
+     * for any row under either compilation — as {@code x = NULL}, which is NULL, or as {@code x is null},
+     * which is false for a primary key — and every entity has an {@code id}, so one constant serves all of
+     * them and it registers no join. Measured rather than reasoned, on staging 2026-11-30:
+     * {@code select count(1) from Cart where id=null} answers 0 where the same anonymous caller answers 1
+     * for a named id.
+     */
+    static final String NOTHING = "id=null";
 
     /** The member's own conversations, the hop moved inside a subquery so nothing navigates. */
     private static final String MY_CONVERSATIONS =
@@ -387,8 +445,22 @@ final class ChatReadScope implements ClientReadScope.Provider, ClientScopeToken.
             return null;
         // Checked BEFORE the member fall-through: a guest reaches that branch too (they are not
         // back-office), and treating them as a member with a null account is the defect this fixes.
-        if (ThreadLocalStateHolder.getUserId() instanceof ModalityGuestPrincipal)
+        Object userId = ThreadLocalStateHolder.getUserId();
+        if (userId instanceof ModalityGuestPrincipal)
             return GUEST; // the guest rule binds caller.cartUuid, which rides on the principal itself
+        // Checked BEFORE the member fall-through for the reason the guest is, and found the same way: a
+        // caller with NO usable principal reaches it too, and the member rules bind CALLER_ACCOUNT, which
+        // is null for them. "No usable principal" is the same two populations NoPrincipalReadPolicy names
+        // — never signed in, and the LOGOUT_USER_ID sentinel, which is the larger one — so the same test
+        // answers it, and the two arms now agree about who this caller is instead of disagreeing.
+        //
+        // Note what this takes with it. A back-office client reading before it has signed in, and a
+        // session that has idled out with a page open, are nobody by this test and no longer reach
+        // scopeOfBackofficeCaller, so NO_PERSON_SEEN stops counting them. That is the right answer rather
+        // than a lost measurement: they hold no principal, and a token naming them a back office was the
+        // thing that made the count need explaining.
+        if (LogoutUserId.isLogoutUserIdOrNull(userId))
+            return ANONYMOUS;
         if (!ThreadLocalStateHolder.isEffectivelyBackoffice())
             return MEMBER; // the member rules bind caller.person, which is resolved per call, not cached
         // A back-office caller's rules bind CALLER_GRANTED_*, which come from a cache that can be
@@ -601,6 +673,25 @@ final class ChatReadScope implements ClientReadScope.Provider, ClientScopeToken.
     static String conditionDql(String entityName, Object scopeToken) {
         if (UNRESTRICTED.equals(scopeToken))
             return null; // a caller who may read anything gets no predicate at all
+        if (ANONYMOUS.equals(scopeToken)) {
+            // EVERY root this provider owns answers NOTHING, with no exception. Document was the
+            // exception for the length of one security review, answering null on the argument that
+            // NoPrincipalReadPolicy's bounded-only arm was already its control — see DocumentReadScope,
+            // which keeps the argument and why it fails. The short of it: that arm is keyed on the
+            // statement's ROOT and a scope condition is injected at the JOIN too, so delegating to it
+            // left `select document.person_passport from MoneyTransfer` unscoped for a caller with no
+            // session. An exception here is the shape to distrust.
+            //
+            // Owned is decided by asking the member
+            // rules rather than by a second list of root names, so a root added to the switch below is
+            // covered here without anybody remembering to — which is the failure the guest arm's own
+            // regression loop was written for, and this branch would otherwise repeat one level down.
+            //
+            // AND THE null MATTERS AS MUCH AS THE NOTHING. A root this provider does not own must keep
+            // getting no predicate: without that test an anonymous visitor would read no Event, no Site
+            // and no Organization, and the public booking site is nothing but anonymous visitors.
+            return conditionDql(entityName, MEMBER) == null ? null : NOTHING;
+        }
         boolean backoffice = BACKOFFICE.equals(scopeToken);
         // A GUEST is MEMBER-LIKE for every root below and differs only where a cart means something —
         // Document and Person, which delegate and read the token themselves. Written this way on purpose:
@@ -634,6 +725,12 @@ final class ChatReadScope implements ClientReadScope.Provider, ClientScopeToken.
                 // of rules. Named explicitly rather than chained into the default so that two delegates
                 // can never both answer for one entity without somebody editing this line.
                 return DocumentReadScope.conditionDql(entityName, scopeToken);
+            case "History":
+                // The booking audit trail, whose `changes` column is the event-sourced booking stream.
+                // OBSERVED, not enforced -- HistoryReadScope.ENFORCED_ROOTS is empty, so this condition is
+                // computed and logged as WOULD SCOPE and nothing is injected. Listed here all the same, so
+                // the census can see the root and the rule it would get.
+                return HistoryReadScope.conditionDql(entityName, scopeToken);
             default:
                 // Not a chat root: the entities this provider does not own, delegated rather than
                 // registered separately. See isEnforced above for why a second provider is not an option.

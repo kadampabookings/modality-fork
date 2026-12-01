@@ -284,6 +284,18 @@ public final class SecondFactorPolicy {
     }
 
     /**
+     * Whether an account created on {@code accountCreated} is still inside its OWN grace days — the window in which a
+     * new back-office login's first device is approved without a super administrator (David, 2026-12-01; see
+     * FactorRequest). False when {@code required} is not in force, when no grace days are set, and when the creation
+     * date is unknown: no date, no window. The last grace day is {@code accountCreated + graceDays - 1}.
+     */
+    public boolean isWithinOwnGrace(LocalDate accountCreated) {
+        if (!isRequiredConfigured() || graceDays == 0 || accountCreated == null)
+            return false;
+        return LocalDate.now().isBefore(accountCreated.plusDays(graceDays));
+    }
+
+    /**
      * Whether an account's first factor waits for a super administrator: {@code WEBAUTHN_BACKOFFICE_APPROVAL=on}, or
      * {@code required} in force (grace period included). Under {@code required} an account without a device gets the
      * setup screen (never a refusal, 2026-11-07), so a password alone could otherwise add its own device and be in.

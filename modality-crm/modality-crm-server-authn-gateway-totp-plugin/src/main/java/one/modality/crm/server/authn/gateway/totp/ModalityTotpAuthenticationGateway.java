@@ -20,11 +20,15 @@ import dev.webfx.stack.orm.domainmodel.HasDataSourceModel;
 import dev.webfx.stack.orm.entity.EntityList;
 import dev.webfx.stack.orm.entity.EntityStore;
 import dev.webfx.stack.push.server.PushServerService;
+import dev.webfx.stack.session.state.RestrictedPrincipalRegistry;
 import dev.webfx.stack.session.state.StateAccessor;
 import dev.webfx.stack.session.state.ThreadLocalStateHolder;
 import dev.webfx.stack.session.token.SessionAudience;
 import dev.webfx.stack.session.token.SessionMethod;
 import dev.webfx.stack.session.token.AuthenticatedState;
+import dev.webfx.stack.session.token.RevokedFamilies;
+import dev.webfx.stack.session.token.SessionFamilyStore;
+import dev.webfx.stack.session.token.SessionFamilyStoreRegistry;
 import one.modality.base.shared.entities.FrontendAccount;
 import one.modality.base.shared.entities.Person;
 import one.modality.crm.server.authn.gateway.shared.AccountSignInRestrictionStore;
@@ -67,6 +71,7 @@ import one.modality.crm.shared.services.authn.StartTotpEnrolmentCredentials;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
@@ -621,17 +626,21 @@ public final class ModalityTotpAuthenticationGateway implements ServerAuthentica
     private Future<?> confirmEnrolment(Object accountId, String code) {
         // Where the confirmation came from, for the super administrators' notice — read on this thread
         FactorRequest.Captured captured = FactorRequest.capture(accountId);
+        // Whose other sessions end if this becomes a new login's first device — read here, for the same reason
+        Object sessionPrincipal = StateAccessor.getUserId(ThreadLocalStateHolder.getThreadLocalState());
         TotpSecretCipher cipher = TotpKeys.cipher();
         if (cipher == null) {
             Console.log(LOG_PREFIX + "🛑 Confirmation refused for account " + accountId + ": no encryption key configured");
             return enrolmentFailure();
         }
-        return credentialStore.findByAccount(accountId).compose(row -> {
-            if (row == null || row.isConfirmed())
+        return credentialStore.findByAccount(accountId).compose(startedRow -> {
+            if (startedRow == null || startedRow.isConfirmed())
                 return enrolmentFailure();
-            return verifyFreshCode(row, accountId, cipher, code).compose(verified -> {
+            return verifyFreshCode(startedRow, accountId, cipher, code).compose(verified -> {
                 if (!Boolean.TRUE.equals(verified))
                     return enrolmentFailure();
+                return stillFirstOfNewLogin(startedRow, accountId, captured);
+            }).compose(row -> {
                 return credentialStore.confirm(row.id(), accountId).compose(confirmed -> {
                     if (!Boolean.TRUE.equals(confirmed))
                         return enrolmentFailure();
@@ -641,8 +650,13 @@ public final class ModalityTotpAuthenticationGateway implements ServerAuthentica
                     // its owner either way. The context was stored with the row at the start of the setup.
                     FactorRequest.resolve(captured, null).onSuccess(context ->
                         FactorApprovalNotice.factorAdded(accountId, FactorApprovalNotice.KIND_TOTP, row.label(), null,
-                            new FactorRequest.Resolved(row.status(), null, context.ip(), context.location(),
+                            new FactorRequest.Resolved(row.status(), row.approvalKind(), context.ip(), context.location(),
                                 row.requestUserAgent(), context.signInMethod())));
+                    // A new login's first device, approved at once: no session opened before it — password only, maybe
+                    // somebody else's — may outlive it, as when a super administrator approves a first device. Not
+                    // awaited: the backup codes below must reach the reply whatever happens to it, and it never fails.
+                    if (FactorRequest.STATUS_APPROVED.equals(row.status()) && FactorRequest.KIND_NEW_LOGIN.equals(row.approvalKind()))
+                        endOtherSessions(sessionPrincipal, captured.sessionFamilyId(), accountId);
                     List<String> codes = BackupCodes.generate();
                     return credentialStore.insertGeneration(accountId, codes)
                         .map(generation -> codes)
@@ -689,6 +703,66 @@ public final class ModalityTotpAuthenticationGateway implements ServerAuthentica
             });
         });
     }
+
+    /**
+     * An app set up as a new login's first device ({@code NEW_LOGIN}, decided when the setup started) is decided again
+     * at the confirmation, which may come later: if the login's window has closed meanwhile, or another device appeared
+     * (a passkey added in between), the row goes back to waiting for a super administrator, with the context of this
+     * confirmation for the approver. Any other row is returned as it is.
+     */
+    private Future<TotpCredentialStore.TotpRow> stillFirstOfNewLogin(TotpCredentialStore.TotpRow row, Object accountId,
+                                                                     FactorRequest.Captured captured) {
+        if (!FactorRequest.STATUS_APPROVED.equals(row.status()) || !FactorRequest.KIND_NEW_LOGIN.equals(row.approvalKind()))
+            return Future.succeededFuture(row);
+        return FactorRequest.resolve(captured, null).compose(request -> {
+            if (!request.isPending())
+                return Future.succeededFuture(row);
+            Console.log(LOG_PREFIX + "TOTP row " + row.id() + " of account " + accountId + " no longer qualifies as a new"
+                        + " login's first device at confirmation — it waits for a super administrator");
+            return credentialStore.requeue(row.id(), accountId, request).compose(requeued -> Boolean.TRUE.equals(requeued)
+                ? Future.succeededFuture(row.requeued())
+                : ModalityTotpAuthenticationGateway.<TotpCredentialStore.TotpRow>enrolmentFailure());
+        });
+    }
+
+    /**
+     * Ends every live session of {@code sessionPrincipal} except {@code currentFamilyId}, which keeps its reply (the
+     * backup codes). Never fails: the factor is already confirmed, so a failure is logged, loudly. A restricted
+     * principal (a support view) ends nothing: its principal is the viewed person's.
+     */
+    private static Future<Void> endOtherSessions(Object sessionPrincipal, String currentFamilyId, Object accountId) {
+        SessionFamilyStore store = SessionFamilyStoreRegistry.getStore();
+        if (store == null || sessionPrincipal == null || currentFamilyId == null
+            || RestrictedPrincipalRegistry.isUserRestrictedOrUnknown(sessionPrincipal)) {
+            Console.log(LOG_PREFIX + "⚠️ Account " + accountId + "'s first device was approved at once, but its other"
+                        + " sessions could not be ended from this session");
+            return Future.succeededFuture();
+        }
+        Future<List<String>> revoked;
+        try {
+            revoked = store.revokeOtherFamilies(sessionPrincipal, currentFamilyId, FIRST_DEVICE_REVOKED_REASON);
+        } catch (RuntimeException e) {
+            revoked = Future.failedFuture(e);
+        }
+        return revoked.map(familyIds -> {
+                long now = System.currentTimeMillis();
+                List<SessionFamilyStore.Revocation> revocations = new ArrayList<>(familyIds.size());
+                for (String familyId : familyIds)
+                    revocations.add(new SessionFamilyStore.Revocation(familyId, now));
+                RevokedFamilies.noteAll(revocations);
+                Console.log(LOG_PREFIX + "Account " + accountId + "'s first device approved at once (new login):"
+                            + " ended " + familyIds.size() + " other session(s)");
+                return (Void) null;
+            })
+            .recover(e -> {
+                Console.log(LOG_PREFIX + "🛑 Account " + accountId + "'s first device was approved at once, but its other"
+                            + " sessions could not be ended (" + e.getMessage() + ")");
+                return Future.succeededFuture();
+            });
+    }
+
+    // auth_session.revoked_reason is varchar(64)
+    private static final String FIRST_DEVICE_REVOKED_REASON = "first-device-approved";
 
     /** What the profile page shows: the factor (or none) and how many backup codes are left. */
     private Future<String> listSecondFactorsJson(Object accountId) {

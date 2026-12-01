@@ -8,6 +8,8 @@ import dev.webfx.platform.util.Booleans;
 import dev.webfx.platform.util.Numbers;
 import dev.webfx.platform.util.Strings;
 import dev.webfx.platform.util.collection.Collections;
+import dev.webfx.stack.db.query.QueryResult;
+import dev.webfx.stack.db.query.QueryService;
 import dev.webfx.stack.orm.datasourcemodel.service.DataSourceModelService;
 import dev.webfx.stack.orm.entity.*;
 import dev.webfx.stack.session.state.RestrictedPrincipalRegistry;
@@ -981,12 +983,96 @@ public final class ServerPaymentServiceProvider implements PaymentServiceProvide
         "select pending,successful,amount,document.(id,event.id) from MoneyTransfer"
         + " where id=$1 or parent=$1";
 
+    /**
+     * The states whose bookings a balance may still be paid against, as a DQL literal list.
+     *
+     * <p><b>This list has a twin: {@code PAYABLE_STATES} in the React client's
+     * {@code shared/src/domain/event-state.ts}.</b> Since the read moved here on 2026-12-01 THIS one is
+     * the load-bearing copy — it is the filter; the client's no longer filters anything and survives for
+     * the order cards' display logic. Keeping them equal is still worth asserting, because a page that
+     * shows a balance the server then declines to take is the visible half of a drift, and that half is
+     * the client's. They are restated rather than shared because the wire has no way to share a constant;
+     * {@code scripts/checks/pay-cart/run.sh} asserts this one.
+     *
+     * <p>The preparation states are IN deliberately: payments there route to the gateway's sandbox, which
+     * the payment form says on screen, and excluding them would make the page untestable — moving an
+     * event to {@code TESTING} is how a test environment gets sandbox payments. What is OUT is the three
+     * terminal states, where money is no longer taken, and — because this is a positive list rather than
+     * a negation — every KBS2-era event, whose {@code state} is null.
+     */
+    static final String PAYABLE_EVENT_STATES_DQL =
+        "'DRAFT','ADVERTISABLE','TESTABLE','TESTING','OPENABLE','OPEN','ON_HOLD','RESTRICTED','CLOSED'";
+
+    /**
+     * The bookings of one cart that still accept payment, with what the page renders for each.
+     *
+     * <p><b>Moved here from the client on 2026-12-01, which is the whole point of the endpoint.</b> The
+     * page composed this itself until {@code Document} became a scoped root and the server began ANDing
+     * the caller's own rule into it — fatal for a read whose authorization is a bearer token and whose
+     * caller is meant to be a stranger. Here the statement is the server's: the client names a cart and
+     * chooses nothing else, so it can neither widen the columns nor drop a conjunct.
+     *
+     * <p><b>No {@code person} join, deliberately, and it is not merely caution.</b> Everything selected
+     * here is disclosed to whoever the booker forwarded the link to, so the booker's name comes from the
+     * as-booked copies on {@code document} rather than from the person row, which carries passport,
+     * nationality, birthdate, phone and address. It also names MORE bookings, not fewer: measured on
+     * staging, 65,091 of 234,601 active documents have no linked person at all while 65,084 of those do
+     * carry an as-booked name, and the reverse case — a blank copy rescued by a named person — occurs in
+     * 0 of 234,601.
+     *
+     * <p><b>{@code (event.state::text)} keeps its cast.</b> Without it the comparison is
+     * {@code event_state = text}, an operator PostgreSQL does not have, and the query fails at runtime
+     * with SQLSTATE 42883. Written without the cast this shipped to production on 2026-11-02 and broke
+     * every pay-cart load. The parentheses say which reading is meant, since {@code ::} binds looser than
+     * {@code IN} in the DQL grammar.
+     *
+     * <p>The state filter is a conjunct rather than a check on the result, so that a refused cart and a
+     * non-existent one come back identically empty: the page must not become a way to ask whether a given
+     * cart uuid exists.
+     */
+    static final String CART_BOOKINGS_DQL =
+        "select id,ref,cancelled,confirmed,arrived,price_net,price_deposit,price_minDeposit,"
+        + "person_firstName,person_lastName,"
+        + "event.(id,name,label.(de,el,en,es,fr,it,pt,vi,zhs,zht),state,startDate,endDate,"
+        + "theme.code,type.bookingForm.code,currency.symbol,"
+        + "venue.(name,label.(de,el,en,es,fr,it,pt,vi,zhs,zht),country.name),"
+        + "organization.(id,name,currency.symbol,country.(name,currency.symbol)))"
+        + " from Document where cart.uuid=$1 and !cancelled"
+        + " and (event.state::text) in (" + PAYABLE_EVENT_STATES_DQL + ")"
+        + " order by id";
+
     /** The bookings the payment covers. No e-mail column: the page does not show one. */
     static final String RESUME_BOOKINGS_DQL =
         "select ref,price_net,price_deposit,inPerson,person.(id,firstName,lastName),"
         + "person_firstName,person_lastName from Document d"
         + " where exists(select MoneyTransfer mt where mt.document=d and (mt.id=$1 or mt.parent=$1))"
         + " and !cancelled order by ref";
+
+    /**
+     * The payable bookings of one cart, for the public pay-a-balance page.
+     *
+     * <p>Read as the SERVER, which is the reason this method exists rather than the page asking for
+     * itself: a server-origin read takes no client read scope, so {@code Document} stays enforced for the
+     * client statements that SHOULD be narrowed by their caller while this one is narrowed by the cart
+     * the caller named. The authorization is possession of the uuid — see {@link LoadCartBookingsArgument}
+     * for why that is the ownership check and not the absence of one.
+     *
+     * <p>A null or blank uuid is not refused with a message of its own: it runs and matches nothing, the
+     * same empty answer an unknown uuid gets. Telling the two apart is exactly the oracle the state
+     * filter above is a conjunct to avoid.
+     *
+     * <p>WITH METADATA, because the client rebuilds entities from this result and feeds them to the same
+     * mapper the /orders cards use; without the column names and the entity mapping it would get rows it
+     * could not name.
+     *
+     * <p>The uuid is a capability: it is not logged here, and must not be added to any line that is.
+     */
+    @Override
+    public Future<QueryResult> loadCartBookings(LoadCartBookingsArgument argument) {
+        String cartUuid = argument == null ? null : argument.cartUuid();
+        return QueryService.executeQuery(
+            DqlQueries.newQueryArgumentForDefaultDataSourceWithMetadata(CART_BOOKINGS_DQL, cartUuid));
+    }
 
     /** The alias the document id arrives under, named once because the query and the reader must agree. */
     static final String ATTENDANCE_DOCUMENT_ALIAS = "documentId";

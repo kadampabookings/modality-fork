@@ -27,6 +27,13 @@ import java.util.Locale;
  * It deliberately carries <b>no approve link</b>: an approval that a click in a mailbox could give would make the
  * mailbox the approval factor — exactly what this gate exists not to trust. It says where to decide instead.
  *
+ * <h3>To the super administrators: a new login's first device, approved at once</h3>
+ *
+ * <p>The first device of a new per-person login, added inside its grace days, is approved without them
+ * ({@link FactorRequest#KIND_NEW_LOGIN}). They are still told — who, which login, what kind of device, when, and when
+ * the login was created — so a device nobody expected is noticed by the people who created the login. Nothing to
+ * decide, so no IP address, place or phone number: only what identifies the member of staff.
+ *
  * <h3>To the owner: a tripwire</h3>
  *
  * <p>Every new device, approved at once or not, tells its owner. If an attacker with the password added it, the owner
@@ -55,6 +62,9 @@ public final class FactorApprovalNotice {
      */
     public static final String APPROVER_SUBJECT_PREFIX = "Sign-in device waiting for approval";
 
+    /** The subject of the notice for a new login's first device, approved at once (nothing to decide). */
+    public static final String NEW_LOGIN_SUBJECT_PREFIX = "New login's first sign-in device approved automatically";
+
     private static final String MAIL_FROM = "kbs@kadampa.net";
     private static final String MAIL_FROM_NAME = "Kadampa Booking System";
     private static final String LOG_PREFIX = "[2fa] ";
@@ -63,7 +73,8 @@ public final class FactorApprovalNotice {
     // The account's owner person: what the approver will phone, and where the owner's tripwire goes. Live persons
     // first, the account owner first, then the lowest id — the magic-link resolution's order.
     private static final String OWNER_SQL =
-        "SELECT p.first_name, p.last_name, p.phone, a.username, o.name, public.account_mailbox(a.id)" +
+        "SELECT p.first_name, p.last_name, p.phone, a.username, o.name, public.account_mailbox(a.id)," +
+        "  to_char(a.creation_date AT TIME ZONE 'UTC', 'FMDD Mon YYYY')" +
         "  FROM frontend_account a JOIN person p ON p.frontend_account_id = a.id" +
         "  LEFT JOIN organization o ON o.id = p.organization_id" +
         " WHERE a.id = $1 ORDER BY p.removed, p.owner DESC, p.id LIMIT 1";
@@ -93,7 +104,7 @@ public final class FactorApprovalNotice {
             if (owner.getRowCount() != 1)
                 return Future.succeededFuture();
             String first = string(owner, 0), last = string(owner, 1), phone = string(owner, 2), username = string(owner, 3),
-                organization = string(owner, 4), mailbox = string(owner, 5);
+                organization = string(owner, 4), mailbox = string(owner, 5), created = string(owner, 6);
             String name = (nonNull(first) + " " + nonNull(last)).trim();
             String device = deviceText(kind, label);
             String when = ZonedDateTime.now(ZoneOffset.UTC).format(TIME);
@@ -107,6 +118,15 @@ public final class FactorApprovalNotice {
                         authenticator, when, request);
                     for (int row = 0; row < admins.getRowCount(); row++)
                         adminSends.add(send(string(admins, row, 0), APPROVER_SUBJECT_PREFIX + ": "
+                            + (name.isEmpty() ? "a staff member" : name.replaceAll("[\\r\\n\\t]", " ")), body));
+                    return Future.all(adminSends).mapEmpty();
+                }));
+            else if (request.isNewLoginFirstDevice())
+                sends.add(RawSql.query(SUPER_ADMINS_SQL, account).compose(admins -> {
+                    List<Future<?>> adminSends = new ArrayList<>();
+                    String body = newLoginBody(name.isEmpty() ? username : name, username, organization, device, created, when);
+                    for (int row = 0; row < admins.getRowCount(); row++)
+                        adminSends.add(send(string(admins, row, 0), NEW_LOGIN_SUBJECT_PREFIX + ": "
                             + (name.isEmpty() ? "a staff member" : name.replaceAll("[\\r\\n\\t]", " ")), body));
                     return Future.all(adminSends).mapEmpty();
                 }));
@@ -145,6 +165,23 @@ public final class FactorApprovalNotice {
             + "<table style=\"border-collapse:collapse;margin:0 auto;text-align:left\">" + rows + "</table>"
             + "<p>Decide in the back office: <b>Dashboard → Sign-in approvals</b>. There is deliberately no button in this email.</p>"
             + "<p style=\"font-size:12px;color:#888\">IP geolocation by DB-IP (db-ip.com).</p>");
+    }
+
+    private static String newLoginBody(String name, String username, String organization, String device, String created,
+                                       String when) {
+        StringBuilder rows = new StringBuilder();
+        row(rows, "Person", name);
+        row(rows, "Signs in as", username);
+        row(rows, "Organisation", organization);
+        row(rows, "Device", device);
+        row(rows, "Login created", created == null ? null : created + " (UTC)");
+        row(rows, "Added", when);
+        return page("A new login's first sign-in device",
+            "<p>This member of staff set up the first sign-in device of a login created recently. A super administrator"
+            + " created that login, so this device was <b>approved automatically</b> and works at once.</p>"
+            + "<table style=\"border-collapse:collapse;margin:0 auto;text-align:left\">" + rows + "</table>"
+            + "<p><b>If you did not expect it</b>, check with the person, and remove the device in the back office:"
+            + " <b>Dashboard → Sign-in security</b>.</p>");
     }
 
     private static void row(StringBuilder rows, String label, String value) {

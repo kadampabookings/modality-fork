@@ -53,7 +53,8 @@ public final class CreateBackofficeLoginEndpoint extends AsyncFunctionBusCallEnd
                 return RouteAccessGuard.refused();
             return RouteAccessGuard.whenCallerHoldsOperation(state, MANAGE_BACKOFFICE_ACCESS, request.actingOrganizationId(), null,
                 () -> mayMoveSource(callerPersonId, request)
-                    .compose(mayMove -> Boolean.TRUE.equals(mayMove) ? create(request, callerUserId) : RouteAccessGuard.refused()));
+                    .compose(mayMove -> Boolean.TRUE.equals(mayMove) ? createdBySuperAdmin(callerPersonId) : RouteAccessGuard.refused())
+                    .compose(bySuperAdmin -> create(request, callerUserId, bySuperAdmin)));
         });
     }
 
@@ -64,12 +65,25 @@ public final class CreateBackofficeLoginEndpoint extends AsyncFunctionBusCallEnd
         return ServerWrite.asServer(() -> SuperAdminMembership.mayActOnStaff(callerPersonId, request.sourcePersonId(), entityStore));
     }
 
-    private static Future<Object> create(BackofficeLoginRules.Request request, Object callerUserId) {
+    /**
+     * Whether the caller is a PLATFORM super administrator — recorded on the login (V0192), because only such a login's
+     * first sign-in device is approved without another super administrator (FactorRequest): the creator has then
+     * already checked the person. A centre administrator may create logins too, and must not be able to give one a
+     * lasting device on a mailbox they control. A failed read records false: the device then waits, as before.
+     */
+    private static Future<Boolean> createdBySuperAdmin(Object callerPersonId) {
+        EntityStore entityStore = EntityStore.create(DataSourceModelService.getDefaultDataSourceModel());
+        return ServerWrite.asServer(() -> SuperAdminMembership.isPlatformSuperAdmin(callerPersonId, entityStore))
+            .map(Boolean.TRUE::equals)
+            .otherwise(e -> false);
+    }
+
+    private static Future<Object> create(BackofficeLoginRules.Request request, Object callerUserId, boolean createdBySuperAdmin) {
         return ServerWrite.asServer(() -> BackofficeLoginRules.refusalIfAny(request))
             .compose(refusal -> {
                 if (refusal != null)
                     return refusal(refusal);
-                List<SubmitArgument> statements = BackofficeLoginRules.statements(request);
+                List<SubmitArgument> statements = BackofficeLoginRules.statements(request, createdBySuperAdmin);
                 return ServerWrite.asServerActingFor(callerUserId,
                         () -> SubmitService.executeSubmitBatch(new Batch<>(statements.toArray(new SubmitArgument[0]))))
                     .map(results -> {

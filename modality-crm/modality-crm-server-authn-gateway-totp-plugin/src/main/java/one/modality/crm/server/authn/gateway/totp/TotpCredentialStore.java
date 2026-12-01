@@ -61,10 +61,17 @@ final class TotpCredentialStore {
 
     /** One TOTP factor as the gateway needs it; {@code secretEnc} is still sealed. */
     record TotpRow(long id, String secretEnc, String keyId, String status, String label,
-                   Object createdAt, Object confirmedAt, Object lastUsedAt, long lastUsedStep, String requestUserAgent) {
+                   Object createdAt, Object confirmedAt, Object lastUsedAt, long lastUsedStep, String requestUserAgent,
+                   String approvalKind) {
         /** A factor is a factor only once a first correct code has proved the phone holds it. */
         boolean isConfirmed() {
             return confirmedAt != null;
+        }
+
+        /** This row as {@link #requeue} leaves it: waiting for a super administrator, with no approval kind. */
+        TotpRow requeued() {
+            return new TotpRow(id, secretEnc, keyId, FactorRequest.STATUS_PENDING, label, createdAt, confirmedAt, lastUsedAt,
+                lastUsedStep, requestUserAgent, null);
         }
     }
 
@@ -77,9 +84,9 @@ final class TotpCredentialStore {
     // SELECT column positions, in SELECT order (raw SQL ⇒ read by position)
     private static final String SELECT_BY_ACCOUNT_SQL =
         "SELECT id, secret_enc, key_id, status, label, created_at, confirmed_at, last_used_at, last_used_step," +
-        " request_user_agent FROM totp_credential WHERE frontend_account_id = $1";
+        " request_user_agent, approval_kind FROM totp_credential WHERE frontend_account_id = $1";
     private static final int T_ID = 0, T_SECRET = 1, T_KEY_ID = 2, T_STATUS = 3, T_LABEL = 4,
-        T_CREATED_AT = 5, T_CONFIRMED_AT = 6, T_LAST_USED_AT = 7, T_LAST_USED_STEP = 8, T_USER_AGENT = 9;
+        T_CREATED_AT = 5, T_CONFIRMED_AT = 6, T_LAST_USED_AT = 7, T_LAST_USED_STEP = 8, T_USER_AGENT = 9, T_APPROVAL_KIND = 10;
 
     // frontend_account_id is UNIQUE, so a new enrolment can only land once the previous attempt is
     // gone. Only an UNCONFIRMED row is cleared: a confirmed factor is removed through the deliberate
@@ -93,6 +100,14 @@ final class TotpCredentialStore {
         "INSERT INTO totp_credential (frontend_account_id, secret_enc, key_id, status, label," +
         " approval_kind, request_ip, request_location, request_user_agent, request_sign_in_method)" +
         " VALUES ($1, $2, $3, $4, $5, $6, $7::text::inet, $8, $9, $10)";
+
+    // A new login's app whose window closed (or that stopped being the first) before its confirmation: back to the
+    // queue, with the confirmation's context for the approver. Only an unconfirmed NEW_LOGIN row, so nothing a super
+    // administrator decided can be turned back.
+    private static final String REQUEUE_SQL =
+        "UPDATE totp_credential SET status = 'PENDING', approval_kind = NULL, request_ip = $3::text::inet," +
+        " request_location = $4, request_sign_in_method = $5" +
+        " WHERE id = $1 AND frontend_account_id = $2 AND confirmed_at IS NULL AND approval_kind = 'NEW_LOGIN' returning id";
 
     private static final String CONFIRM_SQL =
         "UPDATE totp_credential SET confirmed_at = now() WHERE id = $1 AND frontend_account_id = $2" +
@@ -111,6 +126,12 @@ final class TotpCredentialStore {
     private static final String DELETE_OWNED_SQL =
         "DELETE FROM totp_credential WHERE frontend_account_id = $1 returning id";
 
+    /** Puts an unconfirmed {@code NEW_LOGIN} row back in the queue (REQUEUE_SQL). False when no such row was there. */
+    Future<Boolean> requeue(long id, Object accountId, FactorRequest.Resolved request) {
+        return executeRawSubmit(REQUEUE_SQL, id, accountId, request.ip(), request.location(), request.signInMethod())
+            .map(TotpCredentialStore::returnedARow);
+    }
+
     /** The account's TOTP factor, or null. */
     Future<TotpRow> findByAccount(Object accountId) {
         return executeRawQuery(SELECT_BY_ACCOUNT_SQL, new Object[]{accountId})
@@ -127,7 +148,8 @@ final class TotpCredentialStore {
                     result.getValue(0, T_CONFIRMED_AT),
                     result.getValue(0, T_LAST_USED_AT),
                     longValue(result.getValue(0, T_LAST_USED_STEP)),
-                    stringValue(result.getValue(0, T_USER_AGENT)));
+                    stringValue(result.getValue(0, T_USER_AGENT)),
+                    stringValue(result.getValue(0, T_APPROVAL_KIND)));
             });
     }
 

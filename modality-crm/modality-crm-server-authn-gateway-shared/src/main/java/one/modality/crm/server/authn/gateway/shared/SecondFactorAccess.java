@@ -158,6 +158,60 @@ public final class SecondFactorAccess {
             .otherwise(e -> null);
     }
 
+    /**
+     * What decides whether a new login's first device is approved without a super administrator
+     * ({@link FactorRequest#autoApprovesFirstDevice}). {@code backofficeLogin}: a per-person login (V0187 shape) that
+     * still has back-office access and is not disabled. {@code createdBySuperAdmin}: a PLATFORM super administrator
+     * created it (V0192, recorded by the server at creation — a centre administrator may create logins too).
+     * {@code created}: its creation day, or null. {@code superAdmin}:
+     * a person of the account holds a super-administrator row, platform or scoped, or a role
+     * granting an explicit-only operation (V0166, the data protection officer's) — both keep a person's approval. {@code anyDeviceOnRecord}: a passkey
+     * in any status, a confirmed authenticator app in any status, or a super administrator's reset of this account, or
+     * the account's lasting marker {@code first_factor_at} (V0192: a device its owner removed leaves no row, but leaves
+     * that) — "first" means nothing was ever there, a REJECTED or removed device included.
+     */
+    public record FirstDeviceFacts(boolean backofficeLogin, boolean createdBySuperAdmin, LocalDate created, boolean superAdmin,
+                                   boolean anyDeviceOnRecord) {
+        /** What a failed read answers: not eligible on every count. */
+        static final FirstDeviceFacts NOT_ELIGIBLE = new FirstDeviceFacts(false, false, null, true, true);
+    }
+
+    private static final String FIRST_DEVICE_FACTS_SQL =
+        "SELECT public.is_backoffice_login(a.username) AND a.backoffice IS TRUE AND a.disabled IS NOT TRUE," +
+        "  a.created_by_super_admin IS TRUE," +
+        "  to_char(a.creation_date, 'YYYY-MM-DD')," +
+        "  EXISTS (SELECT 1 FROM authorization_super_admin s JOIN person p ON p.id = s.super_admin_id" +
+        "           WHERE p.frontend_account_id = a.id)" +
+        // An explicit-only role (V0166: the data protection officer's) is held to the super administrators' standard
+        // — SuperAdminMembership.holdsExplicitOnlyRole, in SQL, for every person on the account
+        "   OR EXISTS (SELECT 1 FROM authorization_organization_user_access ua JOIN person p ON p.id = ua.user_id" +
+        "               JOIN authorization_role_operation ro ON ro.role_id = ua.role_id" +
+        "              WHERE p.frontend_account_id = a.id" +
+        "                AND (ro.operation_id IN (SELECT id FROM operation WHERE explicit_only)" +
+        "                     OR ro.operation_group_id IN (SELECT o.group_id FROM operation o WHERE o.explicit_only)))," +
+        "  a.first_factor_at IS NOT NULL" +
+        "   OR EXISTS (SELECT 1 FROM webauthn_credential c WHERE c.frontend_account_id = a.id)" +
+        "   OR EXISTS (SELECT 1 FROM totp_credential t WHERE t.frontend_account_id = a.id AND t.confirmed_at IS NOT NULL)" +
+        // A reset of the account's DEVICES only, as V0192's trigger reads it: ending its sessions, reopening setup, unblocking
+        // or a password rescue says nothing about a device having existed
+        "   OR EXISTS (SELECT 1 FROM second_factor_reset r WHERE r.frontend_account_id = a.id" +
+        "              AND r.what IN ('TOTP', 'BACKUP_CODES', 'PASSKEY', 'ACCOUNT'))" +
+        " FROM frontend_account a WHERE a.id = $1";
+
+    /** The {@link FirstDeviceFacts} of an account. Never fails: an error or a missing account is NOT_ELIGIBLE. */
+    public static Future<FirstDeviceFacts> firstDeviceFacts(Object accountId) {
+        return RawSql.query(FIRST_DEVICE_FACTS_SQL, normaliseId(accountId))
+            .map(result -> {
+                if (result.getRowCount() != 1)
+                    return FirstDeviceFacts.NOT_ELIGIBLE;
+                Object created = result.getValue(0, 2);
+                return new FirstDeviceFacts(Boolean.TRUE.equals(result.getValue(0, 0)), Boolean.TRUE.equals(result.getValue(0, 1)),
+                    created == null ? null : LocalDate.parse(created.toString()),
+                    !Boolean.FALSE.equals(result.getValue(0, 3)), !Boolean.FALSE.equals(result.getValue(0, 4)));
+            })
+            .otherwise(e -> FirstDeviceFacts.NOT_ELIGIBLE);
+    }
+
     /** This account's set-up-by day under {@code required} ({@link SecondFactorPolicy#deadlineFor}), or null. */
     public static Future<LocalDate> deadlineOf(Object accountId) {
         SecondFactorPolicy policy = SecondFactorPolicy.get();

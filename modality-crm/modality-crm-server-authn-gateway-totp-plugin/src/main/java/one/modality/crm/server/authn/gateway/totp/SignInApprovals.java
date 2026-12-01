@@ -392,6 +392,10 @@ final class SignInApprovals {
             .compose(ignored -> executeRawSubmit(CLEAR_OLD_APPROVER_MAIL_SQL, FactorApprovalNotice.APPROVER_SUBJECT_PREFIX,
                 "<p>This sign-in approval request was cleared after " + CONTEXT_RETENTION_DAYS + " days.</p>",
                 FactorApprovalNotice.APPROVER_SUBJECT_PREFIX + ":%"))
+            // The new-login notice names the person too (no IP, place or phone): it ages out the same way
+            .compose(ignored -> executeRawSubmit(CLEAR_OLD_APPROVER_MAIL_SQL, FactorApprovalNotice.NEW_LOGIN_SUBJECT_PREFIX,
+                "<p>This notice of an automatically approved device was cleared after " + CONTEXT_RETENTION_DAYS + " days.</p>",
+                FactorApprovalNotice.NEW_LOGIN_SUBJECT_PREFIX + ":%"))
             .onFailure(e -> Console.log(LOG_PREFIX + "⚠️ Old request context could not be cleared (" + e.getMessage() + ")"));
     }
 
@@ -441,7 +445,7 @@ final class SignInApprovals {
         SecondFactorPolicy policy = SecondFactorPolicy.get();
         return Future.all(SecondFactorAccess.approvedFactorCount(accountId), executeRawQuery(OWN_UNAPPROVED_SQL, accountId),
                 SecondFactorAccess.openEnrolmentWindowUntil(accountId), FactorRequest.sessionMethods(sessionFamilyId),
-                SecondFactorAccess.deadlineOf(accountId))
+                SecondFactorAccess.deadlineOf(accountId), SecondFactorAccess.firstDeviceFacts(accountId))
             .map(results -> {
                 Integer approvedCount = results.resultAt(0);
                 // THIS account's set-up-by day: the policy date, or later for an account created after it (grace days)
@@ -461,6 +465,11 @@ final class SignInApprovals {
                 // requiredFrom / requiredNow describe the CALLER's own deadline here (the coverage call says the policy's)
                 AstObject reply = policyJson(policy, deadline, pastDeadline);
                 reply.set("approvalRequired", policy.isFactorApprovalRequired());
+                // Whether THIS account's first device would be approved at once (a new login inside its grace days),
+                // so the setup page does not promise a super administrator's call that will not happen
+                SecondFactorAccess.FirstDeviceFacts facts = results.resultAt(5);
+                reply.set("firstDeviceApprovedAtOnce", policy.isFactorApprovalRequired() && approved == 0
+                                                       && FactorRequest.autoApprovesFirstDevice(policy, facts));
                 reply.set("setupOnly", setupOnly);
                 reply.set("recoveryOnly", narrowed && emailed);
                 reply.set("approvedFactors", approved);
@@ -492,6 +501,8 @@ final class SignInApprovals {
         if (requiredFrom != null) // a DAY, sent as its UTC midnight so a client in any zone reads the same date back (in UTC)
             reply.set("requiredFrom", requiredFrom.atStartOfDay(ZoneOffset.UTC).toInstant().toString());
         reply.set("requiredNow", requiredNow);
+        // The days a new login's first device is approved without a super administrator (0: never) — FactorRequest
+        reply.set("graceDays", policy.getGraceDays());
         return reply;
     }
 
@@ -530,11 +541,16 @@ final class SignInApprovals {
     // Since the grace period (David, 2026-11-30) only the sessions of accounts PAST their own deadline: the later of the
     // set-up-by date ($1) and the account's creation day plus the grace days ($2), on or before today ($3, the server's
     // day, as SecondFactorPolicy decides it). An account whose creation date is unknown has the set-up-by date.
+    //
+    // A command-line session (dev, device login) is spared, as it was while this sweep could not run (until the
+    // 2026-12-01 LocalDate fix): it holds the back-office audience only when its approver's session did, and where the
+    // account holds a factor the approver had to prove it in that tab minutes before (the device gateway's
+    // FACTOR_REQUIRED) — while past its deadline an account without one holds only a front-office session.
     private static final String UNPROVEN_BACKOFFICE_SESSIONS_SQL =
         "SELECT s.id FROM auth_session s LEFT JOIN frontend_account fa ON fa.id = s.account_id" +
         " WHERE s.revoked IS NULL AND s.absolute_expiry > now()" +
         "   AND (s.audience = 'bo' OR (s.audience IS NULL AND s.tier = 'bo'))" +
-        "   AND (s.methods IS NULL OR s.methods !~ '(^|,)(pk|totp|sv|bov)(,|$)')" +
+        "   AND (s.methods IS NULL OR s.methods !~ '(^|,)(pk|totp|sv|bov|dev)(,|$)')" +
         "   AND greatest($1::date, coalesce(fa.creation_date::date + $2::int, $1::date)) <= $3::date";
     private static final String REVOKE_FAMILY_SQL =
         "UPDATE auth_session SET revoked = now(), revoked_reason = 'second-factor-required' WHERE id = $1 AND revoked IS NULL";
@@ -543,8 +559,10 @@ final class SignInApprovals {
         SecondFactorPolicy policy = SecondFactorPolicy.get();
         if (!policy.isRequiredConfigured())
             return;
-        executeRawQuery(UNPROVEN_BACKOFFICE_SESSIONS_SQL, policy.getRequiredFrom().toString(), policy.getGraceDays(),
-                LocalDate.now().toString()).compose(sessions -> {
+        // Dates as LocalDate: the driver refuses a String for a ::date parameter, which left this sweep failing at every
+        // run ("can not be coerced to the expected class LocalDate", found in the 2026-12-01 live test)
+        executeRawQuery(UNPROVEN_BACKOFFICE_SESSIONS_SQL, policy.getRequiredFrom(), policy.getGraceDays(),
+                LocalDate.now()).compose(sessions -> {
             List<SessionFamilyStore.Revocation> families = new ArrayList<>();
             Future<Void> chain = Future.succeededFuture();
             long now = System.currentTimeMillis();

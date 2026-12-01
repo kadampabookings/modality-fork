@@ -327,6 +327,11 @@ public final class ProtectedEntityWritesJob implements ApplicationJob {
 
     @Override
     public void onInit() {
+        // The /monitor addresses' gate, installed here because this job already boots on every Modality
+        // server and this plugin already holds the authorization dependencies it needs. It is unrelated to
+        // the entity-write policies below and deliberately comes first: MonitorAccess fails closed, so the
+        // only thing a late or skipped registration can do is refuse callers it should have admitted.
+        MonitorAccessPolicy.install();
         // The pre-filter needs every name this policy can react to, including the entities that are
         // protected only at field level — a statement naming one of those must still be parsed, or the
         // field rule would never be reached.
@@ -396,7 +401,14 @@ public final class ProtectedEntityWritesJob implements ApplicationJob {
         // many callers — may not select FROM Person or FrontendAccount. Root entity only, because anonymous
         // callers legitimately reach person through a join on resume-payment. ENFORCING since 2026-10-30:
         // the precondition that kept it observing was falsified rather than met — see NoPrincipalReadPolicy.
-        ProtectedEntityReadRegistry.registerReadPolicy(new NoPrincipalReadPolicy());
+        // Through a CHAIN, and this is the only registerReadPolicy call in the server. The registry
+        // holds ONE policy and the last registration wins, so a second call here would silently
+        // unregister the arm above and serve what it refuses. ReadPolicyChain is that trap closed:
+        // members go in its lists, not through a second registration. Today it holds exactly this
+        // one policy and no observers, so every read gets the same answer from the same code.
+        ProtectedEntityReadRegistry.registerReadPolicy(new ReadPolicyChain(
+            new ProtectedEntityReadRegistry.ReadPolicy[] { new NoPrincipalReadPolicy() },
+            new ReadPolicyChain.Observer[0]));
         // The data-scope half of the read plan, and the first rule of its kind: who may read a stored
         // conversation. Registered unconditionally, and inert until ChatReadScope.ENFORCING — with it false
         // the provider returns no condition and the resolver no token, so every query compiles as before

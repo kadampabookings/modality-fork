@@ -19,12 +19,26 @@ import java.net.UnknownHostException;
  *   <li>the same tab proved an APPROVED factor of this account in the last five minutes
  *       ({@link CredentialChangeProof#strongFactorProvedRecently}): APPROVED at once, {@code PROVED} — the person
  *       already holds a device the back office trusts, so the new one adds nothing an attacker could not already do;</li>
+ *   <li>the FIRST device of a new per-person back-office login, added inside the login's own grace days
+ *       ({@link #autoApprovesFirstDevice}): APPROVED at once, {@code NEW_LOGIN} (David, 2026-12-01). Only a login a
+ *       PLATFORM super administrator created (V0192 {@code created_by_super_admin}): its creator has already checked the
+ *       person, so approving its first device would be a second check. A centre administrator may create logins too,
+ *       and must not be able to give one a lasting device on a reset mailbox they control. Never for a super
+ *       administrator's or data protection officer's login, never for an email account (its creation date is when
+ *       somebody registered on the front office, which nobody checked), never when any device was ever on record — a
+ *       REJECTED or removed one included ({@code first_factor_at}) — and never once the window has closed. The super administrators are told by email;</li>
  *   <li>anything else — a password, an emailed link or code, a session hours old: PENDING, until a super administrator
- *       other than the owner approves it. That includes every account's FIRST factor, which is the one an attacker
- *       holding a stolen password would add.</li>
+ *       other than the owner approves it. That includes every other account's FIRST factor, which is the one an
+ *       attacker holding a stolen password would add.</li>
  * </ul>
  * "The account already has a factor" is deliberately NOT the test: a session opened through the mailbox would then
  * add an auto-approved device.
+ *
+ * <p><b>What {@code NEW_LOGIN} trades away.</b> Whoever can read a new login's reset mailbox inside the window can set
+ * its password and add a device that stays approved after the window, where it would otherwise have waited for a phone
+ * call. During the grace days the password alone already opens the back office, so what is new is that the access
+ * lasts. Kept against it: the owner's tripwire mail, the super administrators' notice, the account's other sessions
+ * ended by the gateway when such a device becomes its first, and super administrators excluded.
  *
  * <h3>Capture, then resolve</h3>
  *
@@ -42,6 +56,8 @@ public final class FactorRequest {
     public static final String KIND_PROVED = "PROVED";
     public static final String KIND_GATE_OFF = "GATE_OFF";
     public static final String KIND_PERSON = "PERSON";
+    /** The first device of a new back-office login, inside its grace days — see the class comment. */
+    public static final String KIND_NEW_LOGIN = "NEW_LOGIN";
 
     private static final int MAX_USER_AGENT = 256;
 
@@ -55,6 +71,11 @@ public final class FactorRequest {
                            String signInMethod) {
         public boolean isPending() {
             return STATUS_PENDING.equals(status);
+        }
+
+        /** Approved at once as a new login's first device: the gateway then ends the account's other sessions. */
+        public boolean isNewLoginFirstDevice() {
+            return STATUS_APPROVED.equals(status) && KIND_NEW_LOGIN.equals(approvalKind);
         }
     }
 
@@ -88,9 +109,30 @@ public final class FactorRequest {
             String kind = approvalRequired ? KIND_PROVED : KIND_GATE_OFF;
             return signInMethod.map(method -> new Resolved(STATUS_APPROVED, kind, null, null, null, method));
         }
-        String location = IpLocator.locate(captured.ip());
-        String userAgent = cap(reportedUserAgent, MAX_USER_AGENT);
-        return signInMethod.map(method -> new Resolved(STATUS_PENDING, null, captured.ip(), location, userAgent, method));
+        // Only now, when the device would otherwise wait: is it a new login's first device, inside its window?
+        Future<Boolean> newLogin = captured.accountId() == null ? Future.succeededFuture(false)
+            : SecondFactorAccess.firstDeviceFacts(captured.accountId())
+                .map(facts -> autoApprovesFirstDevice(SecondFactorPolicy.get(), facts));
+        return newLogin.compose(firstOfNewLogin -> {
+            if (firstOfNewLogin) // approved at once like the kinds above, so no IP, place or browser is kept either
+                return signInMethod.map(method -> new Resolved(STATUS_APPROVED, KIND_NEW_LOGIN, null, null, null, method));
+            String location = IpLocator.locate(captured.ip());
+            String userAgent = cap(reportedUserAgent, MAX_USER_AGENT);
+            return signInMethod.map(method -> new Resolved(STATUS_PENDING, null, captured.ip(), location, userAgent, method));
+        });
+    }
+
+    /**
+     * Whether a device that would otherwise wait for a super administrator is approved at once as the FIRST device of a
+     * new per-person back-office login (David, 2026-12-01): {@code required} in force with grace days, a login account
+     * with back-office access that a PLATFORM super administrator created, inside its own grace days, no super
+     * administrator or explicit-only role (data protection officer) on it, and no device ever on record. Pure — the facts are read by {@link SecondFactorAccess#firstDeviceFacts}, which answers "not eligible" on
+     * any error.
+     */
+    public static boolean autoApprovesFirstDevice(SecondFactorPolicy policy, SecondFactorAccess.FirstDeviceFacts facts) {
+        return facts != null && facts.backofficeLogin() && facts.createdBySuperAdmin() && !facts.superAdmin()
+               && !facts.anyDeviceOnRecord()
+               && policy.isWithinOwnGrace(facts.created());
     }
 
     /** {@code auth_session.methods} of a session family — the token's {@code $amr} as recorded. Never fails. */
