@@ -17,6 +17,7 @@ module modality.ecommerce.payment.server {
     requires webfx.platform.scheduler;
     requires webfx.platform.service;
     requires webfx.platform.util;
+    requires webfx.stack.db.query;
     requires webfx.stack.orm.datasourcemodel.service;
     requires webfx.stack.orm.entity;
     requires webfx.stack.session.state;

@@ -1,6 +1,7 @@
 package one.modality.ecommerce.payment;
 
 import dev.webfx.platform.async.Future;
+import dev.webfx.stack.db.query.QueryResult;
 import dev.webfx.platform.service.SingleServiceProvider;
 import one.modality.ecommerce.payment.spi.PaymentServiceProvider;
 
@@ -34,6 +35,10 @@ public final class PaymentService {
 
     public static Future<ResumePaymentResult> resumePayment(ResumePaymentArgument argument) {
         return getProvider().resumePayment(argument);
+    }
+
+    public static Future<QueryResult> loadCartBookings(LoadCartBookingsArgument argument) {
+        return getProvider().loadCartBookings(argument);
     }
 
     // Internal server-side method only (no serialization support)

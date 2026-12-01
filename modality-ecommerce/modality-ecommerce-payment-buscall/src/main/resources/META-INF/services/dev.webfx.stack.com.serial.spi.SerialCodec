@@ -11,3 +11,4 @@ one.modality.ecommerce.payment.buscall.serial.SandboxCardSerialCodec
 one.modality.ecommerce.payment.buscall.serial.ResumePaymentArgumentSerialCodec
 one.modality.ecommerce.payment.buscall.serial.ResumePaymentBookingSerialCodec
 one.modality.ecommerce.payment.buscall.serial.ResumePaymentResultSerialCodec
+one.modality.ecommerce.payment.buscall.serial.LoadCartBookingsArgumentSerialCodec

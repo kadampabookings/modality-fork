@@ -10,6 +10,7 @@ module modality.ecommerce.payment.remote {
     requires modality.ecommerce.payment.buscall;
     requires webfx.platform.async;
     requires webfx.stack.com.bus.call;
+    requires webfx.stack.db.query;
 
     // Exported packages
     exports one.modality.ecommerce.payment.spi.impl.remote;
