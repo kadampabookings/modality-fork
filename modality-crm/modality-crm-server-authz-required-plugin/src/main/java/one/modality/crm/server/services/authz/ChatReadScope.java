@@ -144,14 +144,16 @@ final class ChatReadScope implements ClientReadScope.Provider, ClientScopeToken.
     static boolean isEnforced(String entityName) {
         return ENFORCED_ROOTS.contains(entityName)
                || PersonReadScope.isEnforced(entityName)
-               || DocumentReadScope.isEnforced(entityName);
+               || DocumentReadScope.isEnforced(entityName)
+               || HistoryReadScope.isEnforced(entityName);
     }
 
     /** Any root enforced, here or in a delegate: what the token and the refusal seam derive from. */
     private static boolean enforcesAnything() {
         return !ENFORCED_ROOTS.isEmpty()
                || PersonReadScope.enforcesAnything()
-               || DocumentReadScope.enforcesAnything();
+               || DocumentReadScope.enforcesAnything()
+               || HistoryReadScope.enforcesAnything();
     }
 
     /** True while any root is still only reported — kept for the checks and the boot line. */
@@ -723,6 +725,12 @@ final class ChatReadScope implements ClientReadScope.Provider, ClientScopeToken.
                 // of rules. Named explicitly rather than chained into the default so that two delegates
                 // can never both answer for one entity without somebody editing this line.
                 return DocumentReadScope.conditionDql(entityName, scopeToken);
+            case "History":
+                // The booking audit trail, whose `changes` column is the event-sourced booking stream.
+                // OBSERVED, not enforced -- HistoryReadScope.ENFORCED_ROOTS is empty, so this condition is
+                // computed and logged as WOULD SCOPE and nothing is injected. Listed here all the same, so
+                // the census can see the root and the rule it would get.
+                return HistoryReadScope.conditionDql(entityName, scopeToken);
             default:
                 // Not a chat root: the entities this provider does not own, delegated rather than
                 // registered separately. See isEnforced above for why a second provider is not an option.

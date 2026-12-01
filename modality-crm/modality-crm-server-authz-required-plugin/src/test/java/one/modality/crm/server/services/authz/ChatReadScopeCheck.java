@@ -145,6 +145,43 @@ public class ChatReadScopeCheck {
             check("a guest is member-like outside the cart roots (" + entity + ")",
                   dql(entity, ChatReadScope.MEMBER), dql(entity, ChatReadScope.GUEST));
 
+        // ── History: the booking audit trail, which is also the event-sourced booking stream ───────────
+        // `changes` is what ServerDocumentServiceProvider replays to rebuild a booking, so every value a
+        // booking ever held passes through this table, plus two 1024-char free-text columns. The
+        // anonymiser truncates it whole. Unscoped until now.
+        check("a back office reads the history of bookings in its granted events, through the booking",
+              "document in (select id from Document where event in (select id from Event"
+              + " where id in CALLER_GRANTED_EVENTS or organization in CALLER_GRANTED_ORGANIZATIONS))",
+              dql("History", ChatReadScope.BACKOFFICE));
+
+        // NOTHING rather than a narrower predicate, because no front-office client statement reads this
+        // root at all -- the front office rebuilds a booking through the server document service, which
+        // carries its own ownership check and which no client scope reaches.
+        for (String scope : new String[] {ChatReadScope.MEMBER, ChatReadScope.GUEST, ChatReadScope.ANONYMOUS})
+            check("a " + scope + " reads no history at all", ChatReadScope.NOTHING, dql("History", scope));
+
+        // THE RULE THAT MUST NEVER BE "WHO ACTED". History records who made a change; an append-only log
+        // cannot revoke, so keying a read on the actor hands a staff member a permanent claim on every
+        // booking they ever touched. The /resume-payment arm was written that way and had to be moved to
+        // accountCanAccessPersonOrders. Asserted as the absence of the terms, because -- like the guest
+        // email rule above -- the wrong version is the one that reads naturally.
+        check("the back-office rule keys on the booking, never on who acted",
+              !dql("History", ChatReadScope.BACKOFFICE).contains("username")
+              && !dql("History", ChatReadScope.BACKOFFICE).contains("userPerson")
+              && !dql("History", ChatReadScope.BACKOFFICE).contains("CALLER_PERSON"));
+
+        // A scope condition that NAVIGATES is refused when its entity was reached by a join, so the rule
+        // has to go through a subquery and not through document.event.
+        check("and reaches the event by subquery, never by navigating from the history row",
+              !dql("History", ChatReadScope.BACKOFFICE).contains("document."));
+
+        // OBSERVED, NOT ENFORCED -- and this assertion is the tripwire. staging truncates `history`, so
+        // the rehearsal that cleared Person and Document cannot be run for this root and the evidence has
+        // to come from the production census. Flipping it must break this line, so that the flip is a
+        // decision somebody takes rather than something a merge carries.
+        check("History is OBSERVED, not enforced: flipping it must come back through this check",
+              !ChatReadScope.isEnforced("History"));
+
         // ── Everything else is untouched ─────────────────────────────────────────────────────────────────
         check("an entity no scope owns still has no rule", dql("Organization", ChatReadScope.MEMBER) == null);
         check("and an unknown scope scopes nothing, rather than guessing",
