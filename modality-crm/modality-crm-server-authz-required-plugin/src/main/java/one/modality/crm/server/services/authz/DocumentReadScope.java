@@ -155,6 +155,39 @@ final class DocumentReadScope {
             return ChatReadScope.GRANTED_EVENTS;
         if (ChatReadScope.GUEST.equals(scopeToken))
             return MY_CART_BOOKINGS;
+        if (ChatReadScope.ANONYMOUS.equals(scopeToken))
+            // NOTHING, and this line was null for the length of one security review. The reasoning for
+            // null is written out below because it is plausible, it was acted on, and it would have
+            // re-opened the anonymous exposure of 2026-11-27 wider than it ever was.
+            //
+            // THE ARGUMENT THAT WAS WRONG: a caller with no principal is already governed by
+            // NoPrincipalReadPolicy's BOUNDED_ONLY_ROOTS, so a second rule narrowing them to nothing
+            // adds no control and only breaks /pay-cart, which reads this root with nobody signed in.
+            //
+            // WHY IT IS WRONG, and the rule to carry away: YOU MAY ONLY DELEGATE A CONTROL TO AN ARM
+            // THAT CAN SEE WHAT YOU ARE DELEGATING. That arm is keyed on the statement's ROOT --
+            // ProtectedEntityReadRegistry.ReadRequest.entityName() is "the entity the statement is
+            // ROOTED at", and claimsUnbounded tests BOUNDED_ONLY_ROOTS.contains(root). A scope condition
+            // is injected at TWO points, the select root and every JOIN. So the arm cannot see the join
+            // at all, and a statement rooted at any unscoped entity -- MoneyTransfer, DocumentLine,
+            // Attendance, History -- is a free hop into this one and its 56 denormalised person_
+            // columns: names, email, phone, PASSPORT, street, carer names, none of them on any deny
+            // list. Measured anonymously on staging 2026-11-30, the two halves of that sentence:
+            // `count(1) from MoneyTransfer where document.id != null` answers 487,561 (the pruned fk,
+            // which registers no join and so is never scoped) and `where document.ref != null` answers
+            // 0 -- 0 only because this predicate is injected into the join. Return null and the second
+            // becomes the first, to a caller holding no session.
+            //
+            // And the arm does not even hold the root. `bounded` is satisfied by ANY equality against a
+            // constant, so `from Document where cancelled=false` and `from Document where event=1933`
+            // are both allowed past it -- confirmed on staging the same day, answering (not refusing)
+            // with 0. They answer 0 for one reason only: this predicate.
+            //
+            // So this root keeps a predicate for an anonymous caller, and /pay-cart is repaired where
+            // its authorisation actually lives -- in the statement's cart uuid, which only an identity
+            // (the GUEST arm, keyed on the cart the caller's link names) or a server endpoint can test.
+            // See docs/security/anonymous-document-exposure.md.
+            return ChatReadScope.NOTHING;
         // UNRESTRICTED reads everything by design, and gets no predicate at all.
         return null;
     }
