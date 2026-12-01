@@ -11,6 +11,7 @@ import dev.webfx.stack.db.query.QueryResult;
 import dev.webfx.stack.session.token.RevokedFamilies;
 import dev.webfx.stack.session.token.SessionFamilyStore;
 import one.modality.crm.server.authn.gateway.shared.AccountSignInRestrictionStore;
+import one.modality.crm.server.authn.gateway.shared.FactorRequest;
 import one.modality.crm.server.authn.gateway.shared.SecondFactorAccess;
 import one.modality.crm.server.authn.gateway.shared.SecondFactorPolicy;
 import one.modality.crm.shared.services.authn.ModalityAuthenticationI18nKeys;
@@ -95,7 +96,18 @@ final class SignInSecurityBoard {
         // V0187: when the account was created (NULL before 2026-12) and last connected to KBS3, to the hour
         "  " + utc("a.creation_date") + ", " + utc("a.last_connection_date") + "," +
         // ... and its creation DAY in the database's time zone, as SecondFactorAccess reads it for the deadline
-        "  to_char(a.creation_date, 'YYYY-MM-DD')" +
+        "  to_char(a.creation_date, 'YYYY-MM-DD')," +
+        // V0192: usable devices approved at once as a new login's first device — no person ever approved them, so a
+        // super administrator or data protection officer holding one is flagged for a check (David, 2026-12-01)
+        "  (SELECT count(*) FROM webauthn_credential c WHERE c.frontend_account_id = a.id AND c.status IN ($1, $2)" +
+        "     AND c.approval_kind = '" + FactorRequest.KIND_NEW_LOGIN + "')" +
+        "  + (SELECT count(*) FROM totp_credential t WHERE t.frontend_account_id = a.id AND t.confirmed_at IS NOT NULL" +
+        "     AND t.status IN ($1, $2) AND t.approval_kind = '" + FactorRequest.KIND_NEW_LOGIN + "')," +
+        // ...and whether a person on the account holds an explicit-only role (V0166: the data protection officer's)
+        "  EXISTS (SELECT 1 FROM authorization_organization_user_access ua JOIN person xp ON xp.id = ua.user_id" +
+        "          JOIN authorization_role_operation ro ON ro.role_id = ua.role_id WHERE xp.frontend_account_id = a.id" +
+        "          AND (ro.operation_id IN (SELECT id FROM operation WHERE explicit_only)" +
+        "               OR ro.operation_group_id IN (SELECT o.group_id FROM operation o WHERE o.explicit_only)))" +
         " FROM frontend_account a " + PERSON_OF_ACCOUNT +
         " WHERE a.backoffice ORDER BY 4 DESC, 3, 2 LIMIT " + MAX_ROWS;
 
@@ -189,6 +201,8 @@ final class SignInSecurityBoard {
                 setIfPresent(person, "createdAt", string(result, row, 14));
                 setIfPresent(person, "lastConnectionAt", string(result, row, 15));
                 setDeadline(person, policy, string(result, row, 16));
+                person.set("autoApprovedDevices", longValue(result.getValue(row, 17)));
+                person.set("explicitOnlyRole", bool(result.getValue(row, 18)));
                 people.push(person);
             }
             AstObject reply = AST.createObject();

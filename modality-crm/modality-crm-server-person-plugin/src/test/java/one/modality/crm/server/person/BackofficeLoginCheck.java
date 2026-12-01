@@ -56,7 +56,7 @@ public class BackofficeLoginCheck {
         check("a source that is not a number: refused", refusedWith(BackofficeLoginRules.SOURCE_INVALID_KEY, "t@m", "T", "S", "t@example.org", 1, "x"));
 
         // ── The statements ──
-        List<SubmitArgument> create = BackofficeLoginRules.statements(r);
+        List<SubmitArgument> create = BackofficeLoginRules.statements(r, true);
         check("a new login is two statements", create.size() == 2);
         check("first the account, as a back-office login with its login as salt",
             create.get(0).getStatement().equals(BackofficeLoginRules.INSERT_ACCOUNT_SQL)
@@ -64,6 +64,8 @@ public class BackofficeLoginCheck {
         String placeholder = (String) create.get(0).getParameters()[1];
         check("...and an unusable password the shape of a stored hash", placeholder.matches("[0-9a-f]{32}"));
         check("...different every time", !placeholder.equals(BackofficeLoginRules.unusablePassword()));
+        check("...recording that a platform super administrator created it", Boolean.TRUE.equals(create.get(0).getParameters()[2]));
+        check("...or that one did not", Boolean.FALSE.equals(BackofficeLoginRules.statements(r, false).get(0).getParameters()[2]));
         check("then the owner person, under the account just inserted",
             create.get(1).getStatement().equals(BackofficeLoginRules.INSERT_PERSON_SQL)
             && create.get(1).getParameters()[0] instanceof GeneratedKeyReference g && g.getStatementBatchIndex() == 0
@@ -71,7 +73,7 @@ public class BackofficeLoginCheck {
         check("...with no organization: the organization acted in is never written",
             !BackofficeLoginRules.INSERT_PERSON_SQL.contains("organization") && create.get(1).getParameters().length == 4);
 
-        List<SubmitArgument> move = BackofficeLoginRules.statements((BackofficeLoginRules.Request) moving);
+        List<SubmitArgument> move = BackofficeLoginRules.statements((BackofficeLoginRules.Request) moving, false);
         check("moving a member of staff adds the grant moves, the close and the revocation",
             move.size() == 2 + BackofficeLoginRules.MOVE_GRANTS_SQL.length + 2);
         boolean grantsToNewPerson = true;

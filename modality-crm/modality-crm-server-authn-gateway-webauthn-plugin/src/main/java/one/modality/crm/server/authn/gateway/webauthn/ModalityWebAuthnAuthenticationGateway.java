@@ -36,6 +36,7 @@ import dev.webfx.stack.orm.domainmodel.DataSourceModel;
 import dev.webfx.stack.orm.domainmodel.HasDataSourceModel;
 import dev.webfx.stack.orm.entity.EntityStore;
 import dev.webfx.stack.push.server.PushServerService;
+import dev.webfx.stack.session.state.RestrictedPrincipalRegistry;
 import dev.webfx.stack.session.state.StateAccessor;
 import dev.webfx.stack.session.state.ThreadLocalStateHolder;
 import dev.webfx.stack.session.token.SessionAudience;
@@ -44,6 +45,7 @@ import dev.webfx.stack.session.token.AuthenticatedState;
 import dev.webfx.stack.session.token.SessionTokenService;
 import dev.webfx.stack.session.token.SecurityAlarm;
 import dev.webfx.stack.session.token.SessionFamilyStore;
+import dev.webfx.stack.session.token.RevokedFamilies;
 import dev.webfx.stack.session.token.SessionFamilyStoreRegistry;
 import one.modality.base.shared.entities.FrontendAccount;
 import one.modality.base.shared.entities.Person;
@@ -83,6 +85,7 @@ import one.modality.crm.shared.services.authn.StartPasskeyAssertionCredentials;
 import one.modality.crm.shared.services.authn.StartPasskeyRegistrationCredentials;
 
 import java.security.SecureRandom;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -830,6 +833,8 @@ public final class ModalityWebAuthnAuthenticationGateway implements ServerAuthen
             return registrationFailure();
         // The approval rule and the approver's context, read on the caller's thread before any async step
         FactorRequest.Captured captured = FactorRequest.capture(accountIdOf(principal));
+        // Whose other sessions end if this becomes a new login's first device — read here, for the same reason
+        Object sessionPrincipal = StateAccessor.getUserId(ThreadLocalStateHolder.getThreadLocalState());
         WebAuthnChallengeStore.Pending pending = challengeStore.consume(runId + REGISTRATION_PURPOSE);
         // The pending ceremony must exist AND have been started by this same account — a challenge
         // minted for one session can never finalise onto another's account
@@ -904,11 +909,54 @@ public final class ModalityWebAuthnAuthenticationGateway implements ServerAuthen
                 .compose(ignored -> {
                     // Tells the super administrators (a pending request) and always the owner (a tripwire)
                     FactorApprovalNotice.factorAdded(accountId, FactorApprovalNotice.KIND_PASSKEY, label, aaguid, request);
-                    return listPasskeysJson(accountId);
+                    // A new login's first device, approved at once: no session opened before it — password only, maybe
+                    // somebody else's — may outlive it, as when a super administrator approves a first device
+                    Future<Void> othersEnded = request.isNewLoginFirstDevice()
+                        ? endOtherSessions(sessionPrincipal, captured.sessionFamilyId(), accountId) : Future.succeededFuture();
+                    return othersEnded.compose(ignoredEnd -> listPasskeysJson(accountId));
                 })
                 // The new row's status at the top of the reply, so the client says "waiting for approval" or "ready"
                 .map(json -> withStatus(json, request.status())));
     }
+
+    /**
+     * Ends every live session of {@code sessionPrincipal} except {@code currentFamilyId} — the one the device was added
+     * from keeps its reply (and the person stays at work). Never fails: the device is already stored, so a failure is
+     * logged, loudly. A restricted principal (a support view) ends nothing: its principal is the viewed person's.
+     */
+    private static Future<Void> endOtherSessions(Object sessionPrincipal, String currentFamilyId, Object accountId) {
+        SessionFamilyStore store = SessionFamilyStoreRegistry.getStore();
+        if (store == null || sessionPrincipal == null || currentFamilyId == null
+            || RestrictedPrincipalRegistry.isUserRestrictedOrUnknown(sessionPrincipal)) {
+            Console.log(LOG_PREFIX + "⚠️ Account " + accountId + "'s first device was approved at once, but its other"
+                        + " sessions could not be ended from this session");
+            return Future.succeededFuture();
+        }
+        Future<List<String>> revoked;
+        try {
+            revoked = store.revokeOtherFamilies(sessionPrincipal, currentFamilyId, FIRST_DEVICE_REVOKED_REASON);
+        } catch (RuntimeException e) {
+            revoked = Future.failedFuture(e);
+        }
+        return revoked.map(familyIds -> {
+                long now = System.currentTimeMillis();
+                List<SessionFamilyStore.Revocation> revocations = new ArrayList<>(familyIds.size());
+                for (String familyId : familyIds)
+                    revocations.add(new SessionFamilyStore.Revocation(familyId, now));
+                RevokedFamilies.noteAll(revocations);
+                Console.log(LOG_PREFIX + "Account " + accountId + "'s first device approved at once (new login):"
+                            + " ended " + familyIds.size() + " other session(s)");
+                return (Void) null;
+            })
+            .recover(e -> {
+                Console.log(LOG_PREFIX + "🛑 Account " + accountId + "'s first device was approved at once, but its other"
+                            + " sessions could not be ended (" + e.getMessage() + ")");
+                return Future.succeededFuture();
+            });
+    }
+
+    // auth_session.revoked_reason is varchar(64)
+    private static final String FIRST_DEVICE_REVOKED_REASON = "first-device-approved";
 
     /** How many passkeys of one account may wait for a super administrator at once. */
     private static final int MAX_PENDING_PASSKEYS = 3;

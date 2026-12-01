@@ -137,9 +137,11 @@ final class BackofficeLoginRules {
 
     // ── The write: one batch, one transaction ──
 
+    // created_by_super_admin (V0192): whether a PLATFORM super administrator created this login — what lets its first
+    // sign-in device be approved without another one (FactorRequest). Decided by the server from the caller, never sent
     static final String INSERT_ACCOUNT_SQL =
-        "insert into frontend_account (corporation_id, username, salt, password, backoffice)" +
-        " values (1, $1, $1, $2, true) returning id";
+        "insert into frontend_account (corporation_id, username, salt, password, backoffice, created_by_super_admin)" +
+        " values (1, $1, $1, $2, true, $3) returning id";
 
     /** The staff identity: an owner with no organization (see the class comment). */
     static final String INSERT_PERSON_SQL =
@@ -165,9 +167,9 @@ final class BackofficeLoginRules {
         "update auth_session set revoked = now(), revoked_reason = 'moved-to-backoffice-login'" +
         " where person_id = $1 and revoked is null and (audience = 'bo' or tier = 'bo')";
 
-    static List<SubmitArgument> statements(Request request) {
+    static List<SubmitArgument> statements(Request request, boolean createdBySuperAdmin) {
         List<SubmitArgument> batch = new ArrayList<>();
-        batch.add(statement(INSERT_ACCOUNT_SQL, request.login(), unusablePassword()));
+        batch.add(statement(INSERT_ACCOUNT_SQL, request.login(), unusablePassword(), createdBySuperAdmin));
         batch.add(statement(INSERT_PERSON_SQL, new GeneratedKeyReference(0), request.firstName(), request.lastName(),
             request.email()));
         if (request.sourcePersonId() != null) {
