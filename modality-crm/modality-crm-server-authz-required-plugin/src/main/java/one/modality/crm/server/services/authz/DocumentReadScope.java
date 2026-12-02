@@ -104,12 +104,30 @@ final class DocumentReadScope {
      * is the page that has to be seen working, and nothing short of prod can show it: staging's carts
      * are anonymised copies and its payment gateway is a sandbox.
      *
-     * <p>The line therefore still diverges from {@code staging}'s {@code Set.of("Document")}, so the
-     * tripwire stays ARMED rather than being spent: every staging &rarr; prod merge keeps conflicting
-     * here and somebody keeps resolving it on purpose. Keep {@code Set.of()} when resolving unless
-     * re-enabling is the decision being taken. {@code ChatReadScopeCheck} asserts
-     * {@code !isEnforced("Document")} and has to be flipped in the same commit, or the checks fail —
-     * which is what makes the pair a gate rather than a comment.
+     * <p>The line therefore still diverges from {@code staging}'s {@code Set.of("Document")}. <b>What
+     * this paragraph used to conclude from that was wrong</b>, and wrong in the direction that matters:
+     * it said the tripwire "stays ARMED rather than being spent: every staging &rarr; prod merge keeps
+     * conflicting here and somebody keeps resolving it on purpose". Nobody is resolving anything.
+     *
+     * <p>Measured on 2026-12-02 by dry-running the merge rather than reasoning about it: this file merged
+     * CLEAN and unasked, keeping {@code Set.of()}, while {@link HistoryReadScope}'s freshly diverged pair
+     * conflicted at both of its points. Git compares each side against the MERGE BASE, and since the
+     * 2026-11-30 resolution the base is a staging commit holding {@code Set.of("Document")}: this branch
+     * changed the line, {@code staging} did not, so this branch's version is taken silently. Divergence
+     * is not what stops a merge; a CHANGE to the line on both sides is.
+     *
+     * <p>Two consequences, and the second is the one that will catch somebody. No merge asks about this
+     * root any more unless {@code staging} edits the line again — benign in direction, because the
+     * silent answer is {@code Set.of()} and this branch cannot begin enforcing by accident, but the
+     * decision this comment promised would keep being taken is not being taken. And <b>merging
+     * {@code staging} here does NOT re-enable the root</b>, however natural it is to assume that merging
+     * a branch holding {@code Set.of("Document")} would: re-enabling means editing THIS line, here,
+     * deliberately.
+     *
+     * <p>Keep {@code Set.of()} when a conflict does arise, unless re-enabling is the decision being
+     * taken. {@code ChatReadScopeCheck} asserts {@code !isEnforced("Document")} and has to be flipped in
+     * the same commit, or the checks fail — which is what makes the pair a gate rather than a comment,
+     * and it is the half that still works as advertised.
      *
      * <p>{@link PersonReadScope#ENFORCED_ROOTS} stays enforced: {@code /pay-cart} selects the as-booked
      * {@code person_firstName}/{@code person_lastName} columns on {@code document} and joins no person at
