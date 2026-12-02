@@ -119,9 +119,34 @@ final class HistoryReadScope {
      * cannot be run for this one, and the evidence has to come from the production census instead.
      *
      * <p>Flipping this is a change of its own, and it needs the file present on the receiving branch first,
-     * or the merge that carries the flip will not conflict and nobody will be asked to decide.
+     * or the merge that carries the flip will not conflict and nobody will be asked to decide. That
+     * precondition is met: this file reached {@code prod} on 2026-12-01 with an empty set.
+     *
+     * <p><b>The trailing comment on the line below is a TRIPWIRE, and it is the only reason the line
+     * carries one.</b> Both branches hold {@code Set.of()} — the behaviour is identical and deliberately
+     * so — but the text differs ({@code prod:} here, {@code staging:} there), so a merge CONFLICTS
+     * here as soon as either branch EDITS this line — which a flip must. Without it a flip made on
+     * staging arrives in production inside whatever release happens to carry it.
+     *
+     * <p><b>It does NOT conflict on every merge, and believing it does is its own trap.</b> Once a
+     * resolution is recorded, a later merge in which staging left the line alone takes the receiving
+     * branch's version silently: only one side changed it since the merge base, so git has nothing to
+     * ask about. Measured on 2026-12-02 rather than reasoned about — {@link DocumentReadScope}'s line,
+     * resolved on {@code prod} on 2026-11-30, merged clean and unasked in exactly that way, while this
+     * pair conflicted at both points. The guarantee is against a CHANGE to the line, which is the
+     * guarantee that was wanted; the stronger claim, made in DocumentReadScope, is not true.
+     *
+     * <p><b>Resolving it: keep THIS branch's {@code prod:} marker and {@code Set.of()}</b>, unless
+     * enforcing this root is the decision being taken right now, on census evidence. Do NOT tidy the two
+     * markers into agreement: matching lines stop conflicting, which is exactly how
+     * {@link DocumentReadScope}'s line lost its protection once, and that file records what it cost. If
+     * they ever do converge, re-diverge them FIRST, before any other change here.
+     *
+     * <p>{@code ChatReadScopeCheck} asserts {@code !isEnforced("History")} with a branch-specific message,
+     * so it conflicts too and has to be resolved in the same merge. The pair is the gate: the constant
+     * stops the merge, the check stops a flip made without touching it. Neither half is sufficient alone.
      */
-    private static final Set<String> ENFORCED_ROOTS = Set.of();
+    private static final Set<String> ENFORCED_ROOTS = Set.of(); // prod: observing — see the TRIPWIRE note above
 
     static boolean isEnforced(String entityName) {
         return ENFORCED_ROOTS.contains(entityName);

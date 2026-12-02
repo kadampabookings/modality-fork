@@ -175,11 +175,17 @@ public class ChatReadScopeCheck {
         check("and reaches the event by subquery, never by navigating from the history row",
               !dql("History", ChatReadScope.BACKOFFICE).contains("document."));
 
-        // OBSERVED, NOT ENFORCED -- and this assertion is the tripwire. staging truncates `history`, so
-        // the rehearsal that cleared Person and Document cannot be run for this root and the evidence has
-        // to come from the production census. Flipping it must break this line, so that the flip is a
+        // OBSERVED, NOT ENFORCED -- and this assertion is HALF the tripwire. staging truncates `history`,
+        // so the rehearsal that cleared Person and Document cannot be run for this root and the evidence
+        // has to come from the production census. Flipping it must break this line, so that the flip is a
         // decision somebody takes rather than something a merge carries.
-        check("History is OBSERVED, not enforced: flipping it must come back through this check",
+        //
+        // The message names the branch ON PURPOSE, and that is the other half. Identical text on both
+        // branches merges clean: a flip made on staging would carry the constant AND this assertion down
+        // to prod with nothing to conflict on, so the "must come back through this check" above would be
+        // satisfied on staging and never asked again. HistoryReadScope.ENFORCED_ROOTS diverges the same
+        // way and for the same reason. Do not align the two messages.
+        check("History is OBSERVED on prod, not enforced: flipping it must come back through this check",
               !ChatReadScope.isEnforced("History"));
 
         // ── Everything else is untouched ─────────────────────────────────────────────────────────────────
