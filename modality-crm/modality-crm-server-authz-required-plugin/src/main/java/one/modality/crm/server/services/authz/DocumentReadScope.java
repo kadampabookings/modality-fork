@@ -63,9 +63,28 @@ final class DocumentReadScope {
      * written on the receiving branch BEFORE the merge, not after</b> — which is the opposite of the
      * instinct to add the file where the work is happening and merge it down when it is ready.
      *
-     * <p><b>And the tripwire is now spent either way.</b> Both branches read {@code Set.of("Document")},
-     * so this line no longer conflicts and protects nothing. If either branch is ever narrowed again,
-     * re-diverge the line FIRST.
+     * <p><b>This paragraph used to say the tripwire was spent, and the revert overtook it.</b> It read
+     * "both branches read {@code Set.of("Document")}, so this line no longer conflicts and protects
+     * nothing" — true when written, false since {@code prod} went back to {@code Set.of()} on
+     * 2026-11-30. The two lines diverge again.
+     *
+     * <p><b>But diverging is not the same as stopping a merge, and that is the correction worth
+     * carrying.</b> Measured on 2026-12-02 by dry-running the merge onto {@code prod} rather than
+     * reasoning about it: this file merged CLEAN and unasked, keeping prod's {@code Set.of()}, while
+     * {@link HistoryReadScope}'s freshly diverged pair conflicted at both of its points. Git compares
+     * each side against the MERGE BASE, and the base is a staging commit already holding
+     * {@code Set.of("Document")}: {@code prod} changed that line, this branch did not, so prod's version
+     * is taken silently.
+     *
+     * <p>Two consequences, and the second is the one that will catch somebody. No merge asks about this
+     * root any more unless THIS branch edits the line again — benign in direction, since the silent
+     * answer is {@code Set.of()} and prod cannot start enforcing by accident, but nobody is being asked.
+     * And <b>merging this branch into {@code prod} does NOT re-enable the root there</b>, however natural
+     * it is to assume that merging a branch holding {@code Set.of("Document")} would. Re-enabling means
+     * editing prod's own line, deliberately, together with {@code ChatReadScopeCheck}'s assertion.
+     *
+     * <p>A tripwire protects against a CHANGE to the line, not against every release. That is still the
+     * guarantee that was wanted; it is just narrower than this file claimed.
      *
      * <p><b>What the gate asked for, and what was done.</b> The four-identity rehearsal happened on
      * staging on 2026-11-30 and is recorded in {@code docs/security/person-read-rehearsal-runbook.md}: the
