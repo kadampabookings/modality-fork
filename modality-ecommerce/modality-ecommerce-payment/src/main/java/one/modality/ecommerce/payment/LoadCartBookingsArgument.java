@@ -32,6 +32,15 @@ package one.modality.ecommerce.payment;
  * and the server decides the columns, so the read is server-origin, takes no scope, and {@code Document}
  * can go back to being enforced for the client statements that should be narrowed by their caller.
  *
+ * <h3>It now serves two endpoints, and the name is the older of the two</h3>
+ *
+ * <p>{@link one.modality.ecommerce.payment.buscall.LoadCartSummaryMethodEndpoint} takes this same record:
+ * the cart page's existence probe broke the same way one day later, and its argument is the same single
+ * cart uuid carrying the same authorization reasoning. It is reused rather than copied because a second
+ * record would need a second codec saying the identical thing — and NOT renamed to something neutral,
+ * because {@code CODEC_ID} is the wire contract ({@code "LoadCartBookingsArgument"}), the apps and the
+ * server deploy separately, and a rename would be read by neither side during the window in between.
+ *
  * <h3>The uuid is a capability — treat it as one</h3>
  *
  * <p>It must not reach a log, a metric label or an error message. It is the same value a cart's magic

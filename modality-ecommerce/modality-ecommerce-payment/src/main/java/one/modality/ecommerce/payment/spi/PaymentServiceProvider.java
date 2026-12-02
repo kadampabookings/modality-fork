@@ -20,6 +20,8 @@ public interface PaymentServiceProvider {
 
     Future<QueryResult> loadCartBookings(LoadCartBookingsArgument argument);
 
+    Future<QueryResult> loadCartSummary(LoadCartBookingsArgument argument);
+
     // Internal server-side method only (no serialisation support)
 
     Future<Map<String, String>> loadPaymentGatewayParameters(Object paymentId, boolean live);

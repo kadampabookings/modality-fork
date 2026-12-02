@@ -27,6 +27,7 @@ import one.modality.base.shared.entities.MagicLinkType;
 import one.modality.base.shared.entities.Person;
 import one.modality.crm.server.authn.gateway.magiclink.ModalityMagicLinkAuthenticationGateway;
 import one.modality.crm.server.authn.gateway.shared.AccountSignInRestrictionStore;
+import one.modality.crm.server.authn.gateway.shared.CallerRateLimit;
 import one.modality.crm.server.authn.gateway.shared.PasswordClosedNotice;
 import one.modality.crm.server.authn.gateway.shared.CredentialChangeProof;
 import one.modality.crm.server.authn.gateway.shared.BackofficeLogins;
@@ -553,6 +554,29 @@ public final class ModalityPasswordAuthenticationGateway implements ServerAuthen
             });
     }
 
+    /**
+     * Refuses an email change onto an address another account already signs in with.
+     *
+     * <p>Without it the change went all the way to its confirmation, and only there met the unique constraint on
+     * (corporation, username): the member saw a database error, the link was spent, and every retry did the same
+     * (production, 25 Nov 2026: four in 19 minutes). Matched as sign-in matches — case-insensitively, on the stored
+     * (canonical) spelling — so neither an exact duplicate nor a case variant that sign-in could not tell apart
+     * from the other account gets through. Every account counts, disabled ones included: the constraint does not
+     * exempt them either. The requester's own row is the one whose username is exactly {@code ownUsername}.
+     *
+     * <p>Says whether an address has an account, which the public {@code checkEmailExists} already does; both
+     * callers ask only once the change is proved (password, recovery window, or the link itself), and the sending
+     * one on that endpoint's rate limit. Not asked for a back-office login account, whose username does not move.
+     */
+    private Future<Void> refuseAddressOfAnotherAccount(String newEmail, String ownUsername) {
+        return EntityStore.create(dataSourceModel)
+            .<FrontendAccount>executeQuery("select id from FrontendAccount where corporation=$1 and lower(username)=lower($2) and username!=$3 limit 1",
+                1, EmailAddresses.canonical(newEmail), Strings.toSafeString(ownUsername))
+            .compose(accounts -> accounts.isEmpty() ? Future.succeededFuture()
+                // The key the sign-up refusal already uses; no address in the message, which reaches the logs
+                : Future.failedFuture("[%s] There is already an account associated with this address".formatted(ModalityAuthenticationI18nKeys.CreateAccountAlreadyExistsError)));
+    }
+
     private Future<Void> sendEmailUpdateLink(InitiateEmailUpdateCredentials credentials) {
         // Capturing the required client state info from thread local (before it will be wiped out by the async call)
         String runId = ThreadLocalStateHolder.getRunId();
@@ -565,10 +589,20 @@ public final class ModalityPasswordAuthenticationGateway implements ServerAuthen
         // The new address must be one (see sendAccountCreationLink): a login-shaped value would turn the account into a login
         if (BackofficeLogins.isLogin(EmailAddresses.canonical(credentials.getEmail())))
             return Future.failedFuture("[%s] Invalid email address".formatted(ModalityAuthenticationI18nKeys.AuthnNoSuchUserAccountError));
+        // Metered on the public lookup's budget (emailHasAccount): the refusal below says whether an address has an
+        // account, and a member holding their own password must not get an unmetered way to ask that of any address.
+        // On the caller's thread: the client address is the bridge's stamp, gone after the first async step.
+        if (!CallerRateLimit.EMAIL_LOOKUP.tryAcquire(ThreadLocalStateHolder.getClientAddress()))
+            return Future.failedFuture("[%s] Too many email changes, please try again later".formatted(ModalityAuthenticationI18nKeys.AuthnMagicLinkRateLimitedError));
         Future<Void> proved = CredentialChangeProof.require(credentials.getCurrentPassword(), dataSourceModel);
         Future<UserClaims> claims = getUserClaims(); // to get the account's current sign-in name (the credential holds the new email)
         return proved
             .compose(ignored -> claims)
+            // Before any mail: a link to an address that is taken could only fail when clicked. Not for a back-office
+            // login, whose username stays and whose new mailbox may be shared (V0187) — as finaliseEmailUpdate skips it
+            .compose(userClaims -> (BackofficeLogins.isLogin(userClaims.username()) ? Future.<Void>succeededFuture()
+                    : refuseAddressOfAnotherAccount(credentials.getEmail(), userClaims.username()))
+                .map(ignored -> userClaims))
             .compose(userClaims -> MagicLinkService.createAndSendMagicLink(
                     runId,
                     credentials, // contains the new email (the one to send the link to)
@@ -619,18 +653,25 @@ public final class ModalityPasswordAuthenticationGateway implements ServerAuthen
                     // We change the email in both the account, and the user person — except on a back-office login
                     // account (V0187), where the email is only the mailbox and the login stays as it is. The
                     // previous-address notice then goes to the previous MAILBOX, which is the person's old email.
-                    UpdateStore updateStore = UpdateStore.create(dataSourceModel);
                     boolean loginAccount = BackofficeLogins.isLogin(magicLink.getOldEmail());
-                    String previousAddress = loginAccount ? userPerson.getEmail() : magicLink.getOldEmail();
-                    if (!loginAccount)
-                        updateStore.updateEntity(userPerson.getFrontendAccount()).setUsername(magicLink.getEmail());
-                    updateStore.updateEntity(userPerson).setEmail(magicLink.getEmail());
-                    // Once committed, the previous address is told: the confirmation link went to the NEW one,
-                    // so otherwise the address the owner still reads hears nothing. Not awaited — the change is
-                    // done whether or not the mail goes, and the notice logs its own failure (EmailChangeNotice).
-                    return updateStore.submitChanges()
-                        .onSuccess(ignored -> EmailChangeNotice.send(previousAddress, magicLink.getEmail(), magicLink.getLang()))
-                        .map(ignored -> null);
+                    // Asked again here, not only when the link was sent: another account may have taken the address
+                    // since, and links sent before the check existed are still out there. Only when the username
+                    // moves: a login account's username stays, so its new mailbox may be shared (V0187).
+                    Future<Void> addressFree = loginAccount ? Future.succeededFuture()
+                        : refuseAddressOfAnotherAccount(magicLink.getEmail(), magicLink.getOldEmail());
+                    return addressFree.compose(free -> {
+                        UpdateStore updateStore = UpdateStore.create(dataSourceModel);
+                        String previousAddress = loginAccount ? userPerson.getEmail() : magicLink.getOldEmail();
+                        if (!loginAccount)
+                            updateStore.updateEntity(userPerson.getFrontendAccount()).setUsername(magicLink.getEmail());
+                        updateStore.updateEntity(userPerson).setEmail(magicLink.getEmail());
+                        // Once committed, the previous address is told: the confirmation link went to the NEW one,
+                        // so otherwise the address the owner still reads hears nothing. Not awaited — the change is
+                        // done whether or not the mail goes, and the notice logs its own failure (EmailChangeNotice).
+                        return updateStore.submitChanges()
+                            .onSuccess(ignored -> EmailChangeNotice.send(previousAddress, magicLink.getEmail(), magicLink.getLang()))
+                            .<Void>map(ignored -> null);
+                    });
                 }));
     }
 

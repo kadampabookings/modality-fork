@@ -44,6 +44,11 @@ public class RemotePaymentServiceProvider implements PaymentServiceProvider {
         return BusCallService.call(PaymentServiceBusAddress.LOAD_CART_BOOKINGS_METHOD_ADDRESS, argument);
     }
 
+    @Override
+    public Future<QueryResult> loadCartSummary(LoadCartBookingsArgument argument) {
+        return BusCallService.call(PaymentServiceBusAddress.LOAD_CART_SUMMARY_METHOD_ADDRESS, argument);
+    }
+
     // Internal server-side method only (no serialisation support)
 
     @Override

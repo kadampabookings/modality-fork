@@ -4,3 +4,4 @@ one.modality.ecommerce.payment.buscall.CompletePaymentMethodEndpoint
 one.modality.ecommerce.payment.buscall.CancelPaymentMethodEndpoint
 one.modality.ecommerce.payment.buscall.ResumePaymentMethodEndpoint
 one.modality.ecommerce.payment.buscall.LoadCartBookingsMethodEndpoint
+one.modality.ecommerce.payment.buscall.LoadCartSummaryMethodEndpoint
