@@ -31,6 +31,12 @@ import dev.webfx.stack.db.query.ClientReadDenyList;
  * cannot simply be denied — the screen breaks — so a column can also be waiting here for a reason other than the
  * screen: see the note at the end of {@link #declare()}.
  *
+ * <p><b>Not everything named here is enforced.</b> Nine columns are WATCHED: declared so that reading one is
+ * reported and served, never refused. A watch is how a deny is decided — it answers "does anything still read
+ * this, how often, and from where" without costing a broken screen to find out — and a watched column is
+ * therefore a column that is <i>not</i> protected yet. Reading this list as the set of columns a client cannot
+ * read is wrong by nine, which is the kind of error a reference makes exactly where it is trusted.
+ *
  * <p><b>This list binds KBS3 clients only.</b> It is enforced in this server's query guard, and KBS2 runs its own
  * server and its own bus, so a KBS2 screen reading one of these columns is not refused by anything here — KBS2's
  * DB Explorer reads several of them today. Read as an estate-wide guarantee this list is simply wrong, and that
@@ -167,11 +173,86 @@ final class ClientReadSecrets {
         // which is the lesson recorded for bunny_api_key above: the legacy GWT back office and any stale bundle
         // may still read it, and only the log can say.
         //   filter @message like /OBSERVED-READ mail.content/
-        // Deny it (denyColumn("mail", "content"), INSTEAD of this line — both together throw at boot) after a
-        // week with no line, checking the instrument was running over the same window ("client read shape").
+        // Deny it (denyColumn("mail", "content"), INSTEAD of this line) after a week with no line, checking
+        // the instrument was running over the same window ("client read shape").
+        //   CORRECTED 2026-12-03: this said "both together throw at boot", and that is FALSE in this
+        //   direction — the second time a sentence in this file has claimed a guard that is not there.
+        //   ClientReadDenyList refuses a WATCH declared after a deny; denyColumn and denyTable carry no
+        //   guard at all and supersede nothing, so a deny declared after a watch is accepted in silence and
+        //   leaves the column BOTH denied and watched. The enforcing pass then refuses the read while the
+        //   watch pass still reports it — OBSERVED-READ lines for reads that never happened, which is
+        //   exactly what every comment on these methods says must never exist, and it would be read as
+        //   "clients are still reading this" by whoever is deciding whether the deny can stay.
+        //   So INSTEAD OF is a real instruction here and not a figure of speech: delete the watch line in
+        //   the same change as the deny. scripts/checks/read-secrets-declare is what notices if you do not.
         // KBS2 runs its own server and is not bound by this list either way.
         ClientReadDenyList.observeColumn("mail", "content");
+        // ─────────────────────────────────────────────────────────────────────────────────────────────────
+        // WATCHED 2026-12-03: the eight credential-shaped columns nothing denies.
+        //
+        // Found for the PII/secret classification (docs/security/pii-secret-classification-review.md,
+        // section C) by matching each column's OWN recorded anonymiser reason against credential wording —
+        // "credential, nulled", "session credential", "bearer key to a booking", "share code = credential" —
+        // and keeping the ones the domain model can name, since a column with no field cannot be written into
+        // DQL at all. They are questions, not findings: nothing here asserts that any of them is as sensitive
+        // as its reason suggests, only that nothing refuses it today.
+        //
+        // WHAT THE DEPLOYED SOURCE ALREADY ANSWERS, checked before declaring any of this, because that is the
+        // invitation.token lesson in one sentence: a live client and a stale bundle look identical in a log,
+        // and only one of them heals by waiting. Six of the eight are selected by code that shipped:
+        //   cart.uuid                     back office, use-booking-links.ts:24 (BOOKING_GROUP_AND_CART_QUERY),
+        //                                 behind an entitlement check, to build a pay-cart link.
+        //   money_transfer.sessionid      back office, payment-changeability.ts:42 — and NOT as a read of the
+        //   money_transfer.gateway_accesscode   value: HAND_ENTERED_CONDITION tests `=null` on four gateway
+        //                                 columns to ask whether a gateway ever touched the payment. One bit,
+        //                                 deliberately ("No gateway payload", its own comment says). A deny
+        //                                 would still break it, because a null test reaches the column.
+        //   volunteering_application.share_code   back office volunteering, queries.ts:79 — displayed AND
+        //                                 editable in the application drawer.
+        //   volunteering_date_proposal.action_token_expires_at / _used_at   FRONT office,
+        //                                 use-volunteer-date-response.ts:23 — read to tell a volunteer their
+        //                                 link has expired or was already used. The token beside them is
+        //                                 deny-except-equality; this is the bookkeeping that makes it usable.
+        // So for those six the watch is not asking "does anybody read this". It is asking HOW OFTEN and FROM
+        // WHERE, which a grep cannot answer and which is what sizing a fix needs. Read an OBSERVED-READ line
+        // for one of them as evidence of a stale bundle and you will repeat the five weeks invitation.token
+        // cost: these are current clients, by design, today.
+        //
+        // The two the grep could NOT account for are the two the watch is really for:
+        ClientReadDenyList.observeColumn("smtp_account", "username");
+        ClientReadDenyList.observeColumn("gateway_company", "generate_payment_url_accesscode");
+        // smtp_account.username — denying the password beside it and not this is a half-credential, and no
+        //     client source selects it. If a week is quiet it can join the password in the deny list above.
+        // gateway_company.generate_payment_url_accesscode — "credential, nulled" by the anonymiser, no client
+        //     source names it, and gateway_parameter is already denied WHOLE for carrying provider secrets.
+        //
+        // cart.uuid is watched as a CAPABILITY, not flat, and that is a correction to what the review sheet
+        // proposed. It is the invitation.token shape exactly: the front office reaches /pay-cart/:cartUuid by
+        // looking a cart up BY the uuid, so the rule it could ever take is denyColumnExceptEqualityMatch, and
+        // a watch must match the rule it is evidence for. A FLAT watch here would log every legitimate
+        // pay-cart load and answer a question nobody asked; the capability watch reports only what the
+        // equality walk cannot account for — which is precisely the back-office SELECT above, and nothing
+        // else unless something else is reading it.
+        ClientReadDenyList.observeColumnExceptEqualityMatch("cart", "uuid");
+        ClientReadDenyList.observeColumn("money_transfer", "gateway_accesscode");
+        ClientReadDenyList.observeColumn("money_transfer", "sessionid");
+        ClientReadDenyList.observeColumn("volunteering_application", "share_code");
+        ClientReadDenyList.observeColumn("volunteering_date_proposal", "action_token_expires_at");
+        ClientReadDenyList.observeColumn("volunteering_date_proposal", "action_token_used_at");
+        //
+        // NOTHING HERE REFUSES ANYTHING, and none of these may be denied on this evidence alone: six have a
+        // live reader, so a deny breaks a screen until that screen is given another way to do its job —
+        // a server-side link builder for cart.uuid, a boolean for the gateway null tests (the shape V0111's
+        // bunny_api_key_set took), an endpoint for share_code. The watch sizes that work; it does not replace
+        // it. Read the counts with scripts/check-prod-logs-read-aspect.sh section 5d.
+        //   filter @message like /OBSERVED-READ smtp_account.username/
+        // Each column now carries its OWN running total in its own line, so one column's traffic cannot spend
+        // the log budget of another — see onObservedColumnRead in ClientReadInventory for why that mattered
+        // enough to change the instrument before adding columns to it.
+        // ─────────────────────────────────────────────────────────────────────────────────────────────────
         Console.log("🛡 Client queries may not touch the sign-in, credential and key columns (2 tables, 7 columns),"
-                    + " and may test but not read 3 capability tokens (none paused); mail.content is watched");
+                    + " and may test but not read 4 capability columns, 3 tokens and a push endpoint (none"
+                    + " paused); 9 columns are watched"
+                    + " (mail.content, 7 credential-shaped flat, cart.uuid as a capability) and none refused");
     }
 }
