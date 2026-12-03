@@ -346,9 +346,12 @@ final class ClientReadInventory implements ClientReadInspectionRegistry.ReadInsp
         // The literals in a client statement are where a surname, an email or a share code would be, and
         // this method's output goes to CloudWatch, which is outside the reach of the erasure tooling. It
         // mattered little while mail.content was the only flat-watched column; from 2026-12-03 there are
-        // eight, volunteering_application.share_code among them. Masking twice is harmless — a '?' has no
-        // literal left to find — so this stays even once the registry is fixed. See
-        // docs/security/client-read-watch-registry-gaps.md for the handover.
+        // eight, volunteering_application.share_code among them.
+        //
+        // The registry was fixed later the same day (webfx-stack-fork), so this now masks an already-masked
+        // statement. It stays: masking twice is harmless — a '?' has no literal left to find — and an
+        // inspector that writes a client's statement to a durable log should not depend on being handed a
+        // safe one. See docs/security/client-read-watch-registry-gaps.md.
         String masked = statement == null ? "(none)" : ClientQueryGuard.maskLiterals(statement);
         String caller = callerClass(); // one stack walk for the statement, not one per column
         for (String column : columns) {

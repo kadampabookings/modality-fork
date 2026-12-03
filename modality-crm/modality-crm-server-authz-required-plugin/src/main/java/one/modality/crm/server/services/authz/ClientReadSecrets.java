@@ -175,16 +175,16 @@ final class ClientReadSecrets {
         //   filter @message like /OBSERVED-READ mail.content/
         // Deny it (denyColumn("mail", "content"), INSTEAD of this line) after a week with no line, checking
         // the instrument was running over the same window ("client read shape").
-        //   CORRECTED 2026-12-03: this said "both together throw at boot", and that is FALSE in this
-        //   direction — the second time a sentence in this file has claimed a guard that is not there.
-        //   ClientReadDenyList refuses a WATCH declared after a deny; denyColumn and denyTable carry no
-        //   guard at all and supersede nothing, so a deny declared after a watch is accepted in silence and
-        //   leaves the column BOTH denied and watched. The enforcing pass then refuses the read while the
-        //   watch pass still reports it — OBSERVED-READ lines for reads that never happened, which is
-        //   exactly what every comment on these methods says must never exist, and it would be read as
-        //   "clients are still reading this" by whoever is deciding whether the deny can stay.
-        //   So INSTEAD OF is a real instruction here and not a figure of speech: delete the watch line in
-        //   the same change as the deny. scripts/checks/read-secrets-declare is what notices if you do not.
+        //   CORRECTED 2026-12-03, twice in one day. It said "both together throw at boot", which was FALSE
+        //   in this direction — the second time a sentence in this file has claimed a guard that was not
+        //   there. ClientReadDenyList refused a WATCH declared after a deny, but denyColumn and denyTable
+        //   had no guard at all, so a deny declared after a watch was accepted in silence and left the
+        //   column BOTH denied and watched: the enforcing pass refusing the read while the watch pass went
+        //   on reporting it, which is the number somebody reads to decide whether the deny can stay.
+        //   The registry now SUPERSEDES instead — silently, because a deny arriving after a watch is what
+        //   the watch was declared for. So leaving this line beside a deny is no longer a trap, and it is
+        //   still not what to write: delete it in the same change, because the line is also the record of
+        //   what was watched and why. scripts/checks/client-read-guard pins all four deny forms.
         // KBS2 runs its own server and is not bound by this list either way.
         ClientReadDenyList.observeColumn("mail", "content");
         // ─────────────────────────────────────────────────────────────────────────────────────────────────
