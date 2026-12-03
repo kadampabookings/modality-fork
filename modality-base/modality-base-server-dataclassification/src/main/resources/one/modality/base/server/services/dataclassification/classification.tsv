@@ -11,7 +11,7 @@
 mail	*	yes	REVIEW	REVIEW	truncated	rendered letters: names/addresses/magic links frozen in HTML; also live send instructions
 recipient	*	yes	REVIEW	REVIEW	truncated	recipient name+email per mail; cascades from mail
 history	*	yes	REVIEW	REVIEW	truncated	username + free text + `changes` JSON serialising old/new personal details; FK into mail
-magic_link	*	yes	REVIEW	REVIEW	truncated	bearer login tokens; BOOKING_ACCESS links live a year
+magic_link	*	yes	REVIEW	yes	truncated	bearer login tokens; BOOKING_ACCESS links live a year
 enqueued_request	*	yes	REVIEW	REVIEW	truncated	captured client request payloads - a boot job would REPLAY them as writes
 task_metrics	*	yes	REVIEW	REVIEW	truncated	captured SQL statements + bind parameters = raw PII values, plus user_ip/username
 error	*	yes	REVIEW	REVIEW	truncated	stack traces / payloads may embed PII
@@ -110,9 +110,9 @@ document_line	cancellation_date	no	no	no	not-pii	booking dates
 document_line	confirmation_request_sent	no	no	no	not-pii	timestamps
 -- ===== frontend_account ==============================================
 frontend_account	username	yes	REVIEW	REVIEW	anonymised	login email, via the username map; a back-office login (name@centre, V0187) becomes u<id>@centre - the name part is built from a person's name, the centre suffix is not personal; allowlist rows keep theirs
-frontend_account	password	yes	REVIEW	REVIEW	anonymised	reset to the staging hash; allowlist rows keep theirs
-frontend_account	salt	yes	REVIEW	REVIEW	anonymised	set to the new username; allowlist rows keep theirs
-frontend_account	pwdreset_token	yes	REVIEW	REVIEW	anonymised	bearer credential, nulled
+frontend_account	password	yes	REVIEW	yes	anonymised	reset to the staging hash; allowlist rows keep theirs
+frontend_account	salt	yes	REVIEW	yes	anonymised	set to the new username; allowlist rows keep theirs
+frontend_account	pwdreset_token	yes	REVIEW	yes	anonymised	bearer credential, nulled
 frontend_account	lang	no	no	no	not-pii	language code
 frontend_account	device_login	no	no	no	not-pii	may this account hold a browser-approved device-login session (V0181)? A capability flag like backoffice/admin/developer beside it, saying nothing about the person. Classified explicitly although a boolean passes the completeness check unseen: the other capability booleans are absent from this manifest by accident of their type rather than by decision
 frontend_account	created_by_super_admin	no	no	no	not-pii	was this back-office login created by a platform super administrator (V0192)? How the account was made, not who made it: no person id. Lets its first sign-in device be approved at once; harmless on staging, where no device survives
@@ -162,7 +162,7 @@ volunteering_application	date_notes	yes	REVIEW	REVIEW	anonymised	free text
 volunteering_application	dates_notes	yes	REVIEW	REVIEW	anonymised	free text
 volunteering_application	visit_reason_other	yes	REVIEW	REVIEW	anonymised	free text
 volunteering_application	how_heard_about_us	yes	REVIEW	REVIEW	anonymised	free text
-volunteering_application	arrival_confirmation_token	yes	REVIEW	REVIEW	anonymised	UNIQUE bearer token, rotated
+volunteering_application	arrival_confirmation_token	yes	REVIEW	yes	anonymised	UNIQUE bearer token, rotated
 volunteering_application	age	REVIEW	REVIEW	REVIEW	kept	declared age in whole years (V0072); the date_of_birth collapse above deliberately preserves the age band, so keeping this leaks nothing further. INTEGER, so the type-based tripwire in 95-verify check 3 cannot see it - this row is a hand-written review record, and a finer age unit would need one too
 volunteering_application	skills	REVIEW	REVIEW	REVIEW	kept	jsonb of enumerated skill slugs, no free text (review if the form changes)
 volunteering_application	preferred_areas	REVIEW	REVIEW	REVIEW	kept	jsonb of area slugs
@@ -204,7 +204,7 @@ volunteering_communication	direction	no	no	no	not-pii	enum
 volunteering_communication	date	no	no	no	not-pii	workflow date
 volunteering_date_proposal	reason	yes	REVIEW	REVIEW	anonymised	free text
 volunteering_date_proposal	response_notes	yes	REVIEW	REVIEW	anonymised	free text
-volunteering_date_proposal	action_token	yes	REVIEW	REVIEW	anonymised	bearer token, rotated
+volunteering_date_proposal	action_token	yes	REVIEW	yes	anonymised	bearer token, rotated
 volunteering_date_proposal	proposed_by	no	no	no	not-pii	enum (applicant/coordinator)
 volunteering_date_proposal	status	no	no	no	not-pii	enum
 volunteering_date_proposal	proposed_start_date	no	no	no	not-pii	workflow dates
@@ -269,15 +269,15 @@ account_settings	settings	REVIEW	REVIEW	REVIEW	kept	front-office UI flags per ac
 account_settings	updated_at	REVIEW	REVIEW	REVIEW	kept	when the account last changed a setting; says nothing beyond that
 -- ===== other rewritten tables ========================================
 cart	uuid	yes	REVIEW	REVIEW	anonymised	bearer key to a booking, rotated
-invitation	token	yes	REVIEW	REVIEW	anonymised	bearer token, rotated
+invitation	token	yes	REVIEW	yes	anonymised	bearer token, rotated
 invitation	alias_first_name	yes	REVIEW	REVIEW	anonymised	direct identifier
 invitation	alias_last_name	yes	REVIEW	REVIEW	anonymised	direct identifier
 invitation	answer_seen_date	REVIEW	REVIEW	REVIEW	kept	V0157: when the inviter saw the answer to their invitation. Audit date stamp, no content; says no more about the person than usage_date beside it
 list_item	comment	yes	REVIEW	REVIEW	anonymised	per-person staff notes
 list_item	payer_id	REVIEW	REVIEW	REVIEW	kept	V0109: FK to an education-programme registrant's standing payer, copied onto the booking at conversion. Same reasoning as document.payer_id; INTEGER, review record only
-push_subscription	endpoint	yes	REVIEW	REVIEW	anonymised	stable device identifier + live push channel
-push_subscription	p256dh_key	yes	REVIEW	REVIEW	anonymised	encryption key material
-push_subscription	auth_key	yes	REVIEW	REVIEW	anonymised	encryption key material
+push_subscription	endpoint	yes	REVIEW	yes	anonymised	stable device identifier + live push channel
+push_subscription	p256dh_key	yes	REVIEW	yes	anonymised	encryption key material
+push_subscription	auth_key	yes	REVIEW	yes	anonymised	encryption key material
 push_subscription	user_agent	yes	REVIEW	REVIEW	anonymised	fingerprint, nulled
 push_subscription	lang	no	no	no	not-pii	language code
 push_subscription	timezone	no	no	no	not-pii	coarse
@@ -298,7 +298,7 @@ resource_configuration	unavailable	no	no	no	not-pii	room not bookable flag (V015
 money_flow_priority	username	yes	REVIEW	REVIEW	anonymised	staff login when email-shaped
 -- ===== secrets =======================================================
 smtp_account	username	yes	REVIEW	REVIEW	anonymised	live SMTP credential, nulled
-smtp_account	password	yes	REVIEW	REVIEW	anonymised	live SMTP credential (plaintext!), nulled
+smtp_account	password	yes	REVIEW	yes	anonymised	live SMTP credential (plaintext!), nulled
 smtp_account	host	yes	REVIEW	REVIEW	anonymised	pointed at smtp.kbs-staging.invalid
 smtp_account	email	yes	REVIEW	REVIEW	anonymised	sender address, replaced
 domain	ftp_username	yes	REVIEW	REVIEW	anonymised	credential, nulled
@@ -307,7 +307,7 @@ domain	db_username	yes	REVIEW	REVIEW	anonymised	credential, nulled
 domain	db_password	yes	REVIEW	REVIEW	anonymised	credential, nulled
 domain	host	no	no	no	not-pii	infrastructure hostname
 domain	ga_account	REVIEW	REVIEW	REVIEW	kept	analytics id of a centre site
-gateway_parameter	value	REVIEW	REVIEW	REVIEW	kept	non-secret gateway config incl. organisational account addresses (reviewed), and test-only (sandbox) credentials so staging payments work; live-only rows are deleted by 20, and shared live+test rows - production credentials - have every secret or credential-shaped value overwritten (anon.is_gateway_credential) before being made test-only
+gateway_parameter	value	REVIEW	REVIEW	yes	kept	non-secret gateway config incl. organisational account addresses (reviewed), and test-only (sandbox) credentials so staging payments work; live-only rows are deleted by 20, and shared live+test rows - production credentials - have every secret or credential-shaped value overwritten (anon.is_gateway_credential) before being made test-only
 gateway_parameter	name	no	no	no	not-pii	parameter name
 gateway_company	generate_payment_url_accesscode	yes	REVIEW	REVIEW	anonymised	credential, nulled
 gateway_company	*	no	no	no	not-pii	gateway configuration
@@ -316,7 +316,7 @@ organization	phone	yes	REVIEW	REVIEW	anonymised	centre contact
 organization	street	yes	REVIEW	REVIEW	anonymised	centre address (small centres run from private homes)
 organization	post_code	yes	REVIEW	REVIEW	anonymised	centre address
 organization	support_email	yes	REVIEW	REVIEW	anonymised	centre contact (V0031 column, guarded)
-organization	bunny_api_key	yes	REVIEW	REVIEW	anonymised	third-party API key, nulled
+organization	bunny_api_key	yes	REVIEW	yes	anonymised	third-party API key, nulled
 organization	bunny_api_key_set	no	no	no	not-pii	V0111 generated column: whether the key above is set, never the key
 organization	meta_pixel_id	yes	REVIEW	REVIEW	anonymised	tracking id, nulled
 organization	ga_tracking_id	yes	REVIEW	REVIEW	anonymised	tracking id, nulled
