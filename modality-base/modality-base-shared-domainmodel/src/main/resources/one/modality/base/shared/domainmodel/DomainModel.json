@@ -2051,25 +2051,6 @@
     "selfResolved": "boolean",
     "undoneAt": "Temporal.Instant"
   },
-  "TaskMetrics": {
-    "id": 129,
-    "endTime": "Temporal.PlainDate",
-    "error": "string",
-    "language": "string",
-    "name": "string",
-    "parameters": "string",
-    "parent": "TaskMetrics",
-    "result": "string",
-    "serverIP": "string",
-    "serverSoftware": "string",
-    "sessionId": "string",
-    "startTime": "Temporal.PlainDate",
-    "statement": "string",
-    "userAgent": "string",
-    "userIP": "string",
-    "userSoftware": "string",
-    "username": "string"
-  },
   "Teacher": {
     "id": 90,
     "hasPodcasts": "boolean",
