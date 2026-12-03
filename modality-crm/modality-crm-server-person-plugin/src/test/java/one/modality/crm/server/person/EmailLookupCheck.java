@@ -112,7 +112,7 @@ public class EmailLookupCheck {
         check("recovery mail is counted against RECOVERY_MAIL by the stamped address",
             gateway.contains("CallerRateLimit.RECOVERY_MAIL.tryAcquire(ThreadLocalStateHolder.getClientAddress())"));
         check("recovery resolves the typed address on the server",
-            gateway.contains("RecoveryAddressResolver.accountUsernameFor(request.getEmail(), dataSourceModel)"));
+            gateway.contains("RecoveryAddressResolver.accountUsernameFor(request.getEmail(), backoffice, dataSourceModel)"));
         check("and mails the resolved account, not the typed address",
             gateway.contains("sendRecoveryOrUnknownAccountMail(resolved, unknown, loginRunId, lang)"));
 
@@ -122,7 +122,18 @@ public class EmailLookupCheck {
         check("the resolver source was found", !resolver.isEmpty());
         check("the resolver walks a member's person.email to its account, owners first",
             resolver.contains("from Person where lower(email)=lower($1) and removed!=true and frontendAccount!=null")
-            && resolver.contains("order by owner desc, id desc limit 1"));
+            && resolver.contains("order by owner desc, id desc"));
+        check("within the one corporation",
+            resolver.contains("and frontendAccount.corporation=$2"));
+        // NOT `limit 1`, and the difference is the rule rather than a page size. Back-office staff got
+        // logins of their own in fc2e846d6, and a login is not a recovery address — so a shared office
+        // address can now sit on several login owners, ordered first by `owner desc`, before any ordinary
+        // account. The query therefore reads a page and the resolver takes the first NON-LOGIN of it.
+        // Pinned as one fact because splitting them lets either half pass alone: `limit 1` with the skip
+        // still resolves to whatever single row came back, and the skip without a page never sees past it.
+        check("and the first account that is not a back-office login wins",
+            resolver.contains("order by owner desc, id desc limit 50")
+            && resolver.contains("!BackofficeLogins.isLogin(username)"));
 
         // --- the stamp the limiter keys on ---
         String stateManager = AccountOwnerCheck.readSource(
