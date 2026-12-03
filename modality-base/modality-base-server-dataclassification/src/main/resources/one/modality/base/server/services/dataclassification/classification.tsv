@@ -1,0 +1,486 @@
+# The classification. Source of truth for what is personal, special category or secret, and
+# for what the staging anonymiser does. scripts/gdpr-classification/generate.py emits the
+# anon.manifest INSERT in 10-anon-helpers.sql from this file; CI verifies they agree.
+#
+# table	column	personal	special_category	secret	anonymise	reason
+#
+# REVIEW means nobody has decided yet. It never means no.
+# Lines starting '--' are emitted into the SQL verbatim, in place; '#' lines are not.
+#
+-- ===== truncated tables (whole-table) ================================
+mail	*	yes	REVIEW	REVIEW	truncated	rendered letters: names/addresses/magic links frozen in HTML; also live send instructions
+recipient	*	yes	REVIEW	REVIEW	truncated	recipient name+email per mail; cascades from mail
+history	*	yes	REVIEW	REVIEW	truncated	username + free text + `changes` JSON serialising old/new personal details; FK into mail
+magic_link	*	yes	REVIEW	REVIEW	truncated	bearer login tokens; BOOKING_ACCESS links live a year
+enqueued_request	*	yes	REVIEW	REVIEW	truncated	captured client request payloads - a boot job would REPLAY them as writes
+task_metrics	*	yes	REVIEW	REVIEW	truncated	captured SQL statements + bind parameters = raw PII values, plus user_ip/username
+error	*	yes	REVIEW	REVIEW	truncated	stack traces / payloads may embed PII
+session_agent	*	yes	REVIEW	REVIEW	truncated	user-agent fingerprints
+session_application	*	yes	REVIEW	REVIEW	truncated	session telemetry
+session_connection	*	yes	REVIEW	REVIEW	truncated	session telemetry
+session_process	*	yes	REVIEW	REVIEW	truncated	session telemetry
+session_user	*	yes	REVIEW	REVIEW	truncated	session telemetry; user_id links login sessions to persons
+sys_log	*	yes	REVIEW	REVIEW	truncated	change-notification queue for live clients; none exist during the run
+bo_device	*	yes	REVIEW	REVIEW	truncated	BO device signing: public keys + enrolment IP/hostname/OS-user; anonymised copies need no real device enrolments (staff re-enrol per environment)
+auth_session	*	yes	REVIEW	REVIEW	truncated	live login sessions (V0083): person_id + issued/last_renewed timestamps are a record of when each member was online, and a staging copy has no use for production sessions
+webauthn_credential	*	yes	REVIEW	REVIEW	truncated	passkey public keys, per-account user handles, device labels, usage timestamps, back-office approval decisions (status, deciding person id, time, approval kind), and since V0155 the request context shown to approvers (IP address, offline city/country, browser-reported user agent, sign-in method codes); staging needs no real passkeys (rpId-bound; users re-register per environment)
+totp_credential	*	yes	REVIEW	REVIEW	truncated	back-office second factor (V0091): the encrypted TOTP secret, which key wrote it, the device label its owner typed, the confirmed/last-used timestamps, and since V0155 the approval audit (status, deciding person id, time, approval kind) and the request context shown to approvers (IP address, offline city/country, browser-reported user agent, sign-in method codes) - a record of who holds a second factor and when they last signed in; staging needs no real factors (staff re-enrol per environment, as for passkeys), and the staging copy must never carry a production secret
+totp_backup_code	*	yes	REVIEW	REVIEW	truncated	salted hashes of the single-use TOTP backup codes plus which generation and whether each was spent (V0091): live recovery credentials for production accounts, useless and unwanted on staging where staff re-enrol - and the hash column would otherwise trip the completeness check
+second_factor_reset	*	yes	REVIEW	REVIEW	truncated	who had a second factor reset, by which super administrator, the free-text note recording the out-of-band identity check, how many sessions it ended (V0091), and since V0155 when a reopened 48-hour enrolment window closes (window_until): an administrative audit trail about named people that a staging copy has no use for
+account_sign_in_restriction	*	yes	REVIEW	REVIEW	truncated	who closed their own password sign-in (V0096), reported a stolen device (V0101) or was blocked by a super administrator (V0156), when, who lifted it and the note typed: an administrative record about named people, and one a staging copy must not carry - a restored restriction would lock a tester out of an account whose passkey does not exist in this environment
+mate_invite_token	*	yes	REVIEW	REVIEW	truncated	single-use room-share invite tokens (hashed) + booking FKs (V0087): a staging copy has no use for production invites, and the hash column would otherwise trip the completeness check. ALSO in the lite dump skip list in refresh-staging.sh: invite_mail_id (V0119) points into mail, whose data that dump skips, so streaming these rows fails the restore before this row ever gets to truncate them
+security_alarm	*	yes	REVIEW	REVIEW	truncated	which super administrator raised alarm mode and when (V0102): an administrative record about named people, like auth_session and second_factor_reset beside it. No text column, so the completeness check would not have caught it - classified deliberately rather than by accident of its column types, and a staging copy has no use for production incidents
+device_login_attempt	*	yes	REVIEW	REVIEW	truncated	decisions taken on browser-approved device logins (V0181): which account got a command-line session, when, the approving session's sign-in method codes and the family of the session minted - a record of which named members of staff used the CLI and when, like auth_session and second_factor_reset beside it, and a staging copy has no use for production sign-in history. NOTE the whole-table trap deliberately: request_ip, request_location and request_user_agent already EXIST and are written NULL pending a data-protection decision (see the V0181 header), so the day they start being populated they inherit this disposition without a second classification. That is the right answer here - truncated empties them either way - but it is inherited rather than decided, so if the disposition ever changes from truncated, revisit it before switching those columns on
+security_watch_run	*	yes	REVIEW	REVIEW	truncated	security watch runs (V0185): environment-specific operational data - the trigger, status, times, a fixed error code, the staff person id of a manual run, and the report (software, versions, public advisory ids, actions). Production's list of what is unpatched must not be copied into staging, which runs its own check. No foreign key in either direction
+-- ===== person ========================================================
+person	first_name	yes	REVIEW	REVIEW	anonymised	direct identifier
+person	last_name	yes	REVIEW	REVIEW	anonymised	direct identifier
+person	name	yes	REVIEW	REVIEW	anonymised	denormalised full name
+person	lay_name	yes	REVIEW	REVIEW	anonymised	direct identifier
+person	abc_names	yes	REVIEW	REVIEW	anonymised	recomputed from the fake name with public.abc_names()
+person	email	yes	REVIEW	REVIEW	anonymised	via the email map; NULL preserved (V0059 owner-fallback semantics)
+person	phone	yes	REVIEW	REVIEW	anonymised	direct identifier
+person	street	yes	REVIEW	REVIEW	anonymised	direct identifier
+person	post_code	yes	REVIEW	REVIEW	anonymised	direct identifier
+person	passport	yes	REVIEW	REVIEW	anonymised	direct identifier / special category
+person	birthdate	yes	REVIEW	REVIEW	anonymised	collapsed to month+14: day-of-month removed, age bands preserved
+person	carer1_name	yes	REVIEW	REVIEW	anonymised	third-party name
+person	carer2_name	yes	REVIEW	REVIEW	anonymised	third-party name
+person	city_name	REVIEW	REVIEW	REVIEW	kept	city-level bucket is large; drives geo/pricing features (DPO sign-off)
+person	city_timezone	REVIEW	REVIEW	REVIEW	kept	city-level
+person	admin1_name	REVIEW	REVIEW	REVIEW	kept	region-level
+person	admin2_name	REVIEW	REVIEW	REVIEW	kept	region-level
+person	country_name	REVIEW	REVIEW	REVIEW	kept	country-level
+person	country_code	REVIEW	REVIEW	REVIEW	kept	country-level
+person	nationality	REVIEW	REVIEW	REVIEW	kept	drives visa/pricing logic; country-sized bucket (DPO sign-off)
+person	organization_name	REVIEW	REVIEW	REVIEW	kept	Kadampa centre name, organisational not personal
+-- Not required by check 3 (booleans are outside its type list) and inert for check 7, which reads
+-- only whole-table 'truncated' rows. Classified anyway because the question is a fair one to ask of
+-- it: the flag describes an ACCOUNT's relationship to a person, not the person, and it travels with
+-- their row for both anonymisation and erasure.
+person	occasional	no	no	no	not-pii	V0094: whether this account books for them only occasionally — a booking-list preference
+-- timestamptz, so outside check 3's type list; classified because it says something about a person.
+person	anonymised_date	REVIEW	REVIEW	REVIEW	kept	V0153: when anonymise_person() erased this person at their request; the row it marks no longer identifies anybody, and the date is the record that the erasure happened
+-- ===== document ======================================================
+document	person_first_name	yes	REVIEW	REVIEW	anonymised	denormalised copy, ALL rows incl. historical
+document	person_last_name	yes	REVIEW	REVIEW	anonymised	denormalised copy
+document	person_name	yes	REVIEW	REVIEW	anonymised	denormalised copy
+document	person_lay_name	yes	REVIEW	REVIEW	anonymised	denormalised copy
+document	person_abc_names	yes	REVIEW	REVIEW	anonymised	recomputed from the fake name
+document	person_email	yes	REVIEW	REVIEW	anonymised	via the email map
+document	person_phone	yes	REVIEW	REVIEW	anonymised	denormalised copy
+document	person_street	yes	REVIEW	REVIEW	anonymised	denormalised copy
+document	person_post_code	yes	REVIEW	REVIEW	anonymised	denormalised copy
+document	person_passport	yes	REVIEW	REVIEW	anonymised	denormalised copy
+document	person_carer1_name	yes	REVIEW	REVIEW	anonymised	third-party name
+document	person_carer2_name	yes	REVIEW	REVIEW	anonymised	third-party name
+document	inet_ip	yes	REVIEW	REVIEW	anonymised	IP is personal data; mapped into TEST-NET-1
+document	comment	yes	REVIEW	REVIEW	anonymised	staff free text about the guest
+document	request	yes	REVIEW	REVIEW	anonymised	guest free text
+document	special_needs	yes	REVIEW	REVIEW	anonymised	health/accessibility free text (special category)
+document	person_city_name	REVIEW	REVIEW	REVIEW	kept	city-level bucket
+document	person_city_timezone	REVIEW	REVIEW	REVIEW	kept	city-level
+document	person_admin1_name	REVIEW	REVIEW	REVIEW	kept	region-level
+document	person_admin1_code	REVIEW	REVIEW	REVIEW	kept	region-level
+document	person_admin2_name	REVIEW	REVIEW	REVIEW	kept	region-level
+document	person_admin2_code	REVIEW	REVIEW	REVIEW	kept	region-level
+document	person_country_name	REVIEW	REVIEW	REVIEW	kept	country-level
+document	person_country_code	REVIEW	REVIEW	REVIEW	kept	country-level
+document	person_nationality	REVIEW	REVIEW	REVIEW	kept	country-sized bucket (DPO sign-off)
+document	person_lang	REVIEW	REVIEW	REVIEW	kept	language code
+document	person_organization_name	REVIEW	REVIEW	REVIEW	kept	centre name
+document	dates	no	no	no	not-pii	booking date ranges
+document	accounting_date	no	no	no	not-pii	accounting period
+document	payer_id	REVIEW	REVIEW	REVIEW	kept	V0109: FK to the person paying for this booking (education programmes). An id, no content - the person row it names is anonymised in place; rewriting the link would falsify who pays for whom. INTEGER, so the type-based tripwire in 95-verify check 3 cannot see it - this row is a hand-written review record, like volunteering_application.age
+document	archived_date	no	no	no	not-pii	V0170: the day retention stage 2 anonymised the registration — a stamp, no content about the person
+-- ===== document_line =================================================
+document_line	share_mate_owner_name	yes	REVIEW	REVIEW	anonymised	room-mate name, often nowhere else in the DB
+document_line	share_owner_mate1_name	yes	REVIEW	REVIEW	anonymised	room-mate name
+document_line	share_owner_mate2_name	yes	REVIEW	REVIEW	anonymised	room-mate name
+document_line	share_owner_mate3_name	yes	REVIEW	REVIEW	anonymised	room-mate name
+document_line	share_owner_mate4_name	yes	REVIEW	REVIEW	anonymised	room-mate name
+document_line	share_owner_mate5_name	yes	REVIEW	REVIEW	anonymised	room-mate name
+document_line	share_owner_mate6_name	yes	REVIEW	REVIEW	anonymised	room-mate name
+document_line	share_owner_mate7_name	yes	REVIEW	REVIEW	anonymised	room-mate name
+document_line	comment	yes	REVIEW	REVIEW	anonymised	free text
+document_line	dates	no	no	no	not-pii	booking date ranges
+document_line	start_date	no	no	no	not-pii	booking dates
+document_line	end_date	no	no	no	not-pii	booking dates
+document_line	cancellation_date	no	no	no	not-pii	booking dates
+document_line	confirmation_request_sent	no	no	no	not-pii	timestamps
+-- ===== frontend_account ==============================================
+frontend_account	username	yes	REVIEW	REVIEW	anonymised	login email, via the username map; a back-office login (name@centre, V0187) becomes u<id>@centre - the name part is built from a person's name, the centre suffix is not personal; allowlist rows keep theirs
+frontend_account	password	yes	REVIEW	REVIEW	anonymised	reset to the staging hash; allowlist rows keep theirs
+frontend_account	salt	yes	REVIEW	REVIEW	anonymised	set to the new username; allowlist rows keep theirs
+frontend_account	pwdreset_token	yes	REVIEW	REVIEW	anonymised	bearer credential, nulled
+frontend_account	lang	no	no	no	not-pii	language code
+frontend_account	device_login	no	no	no	not-pii	may this account hold a browser-approved device-login session (V0181)? A capability flag like backoffice/admin/developer beside it, saying nothing about the person. Classified explicitly although a boolean passes the completeness check unseen: the other capability booleans are absent from this manifest by accident of their type rather than by decision
+frontend_account	created_by_super_admin	no	no	no	not-pii	was this back-office login created by a platform super administrator (V0192)? How the account was made, not who made it: no person id. Lets its first sign-in device be approved at once; harmless on staging, where no device survives
+frontend_account	first_factor_at	yes	REVIEW	REVIEW	anonymised	when the account first held a sign-in device or was reset (V0192): a dated fact about a person's use of the system, and staging truncates every device table - set NULL (guarded on the catalog), as last_connection_date
+-- ===== money_transfer ================================================
+money_transfer	transaction_ref	yes	REVIEW	REVIEW	anonymised	PSP transaction reference, linkable at the gateway
+money_transfer	gateway_response	yes	REVIEW	REVIEW	anonymised	raw PSP payload: payer name, masked PAN, address
+frontend_account	creation_date	no	no	no	not-pii	when the account was created (V0187; NULL before 2026-12): an account age, saying nothing about who holds it once names and addresses are pseudonymised
+frontend_account	last_connection_date	yes	REVIEW	REVIEW	anonymised	when the account last signed in to KBS3 (V0187): a record of a person's activity, and staging has no use for production's - set NULL (guarded on the catalog)
+money_transfer	gateway_generate_payment_url_response	yes	REVIEW	REVIEW	anonymised	raw PSP payload
+money_transfer	gateway_accesscode	yes	REVIEW	REVIEW	anonymised	credential, nulled
+money_transfer	sessionid	yes	REVIEW	REVIEW	anonymised	session credential, nulled
+money_transfer	verifier	yes	REVIEW	REVIEW	anonymised	staff name/initials
+money_transfer	comment	yes	REVIEW	REVIEW	anonymised	free text
+money_transfer	status	no	no	no	not-pii	gateway status enum
+money_transfer	verified_date	no	no	no	not-pii	V0149: when the payment was checked against a provider or bank statement (UTC), set by the stamp_verification trigger. A timestamp, so check 3 cannot see it - a review record; who did it is verifier_person_id
+money_transfer	verifier_person_id	REVIEW	REVIEW	REVIEW	kept	V0149: FK to the staff person who ticked the payment verified in KBS3. An id, no content - the person row it names is anonymised in place, and the verifier text beside it is anonymised above; rewriting the link would falsify who checked what. INTEGER, so check 3 cannot see it - a hand-written review record, like document.payer_id
+-- ===== volunteering ==================================================
+volunteering_application	first_name	yes	REVIEW	REVIEW	anonymised	direct identifier
+volunteering_application	last_name	yes	REVIEW	REVIEW	anonymised	direct identifier
+volunteering_application	ordained_name	yes	REVIEW	REVIEW	anonymised	direct identifier
+volunteering_application	email	yes	REVIEW	REVIEW	anonymised	via the email map
+volunteering_application	phone	yes	REVIEW	REVIEW	anonymised	direct identifier
+volunteering_application	date_of_birth	yes	REVIEW	REVIEW	anonymised	collapsed to month+14
+volunteering_application	photo	yes	REVIEW	REVIEW	anonymised	photo of the person, nulled
+volunteering_application	occupation	yes	REVIEW	REVIEW	anonymised	free text
+volunteering_application	health_info	yes	REVIEW	REVIEW	anonymised	Art. 9 health data
+volunteering_application	criminal_convictions	yes	REVIEW	REVIEW	anonymised	Art. 10 criminal-offence data
+volunteering_application	fitness_level	yes	REVIEW	REVIEW	anonymised	free text carrying the health question since 2026-08-16 (Art. 9)
+volunteering_application	immigration_status_other	yes	REVIEW	REVIEW	anonymised	immigration free text
+volunteering_application	share_code	yes	REVIEW	REVIEW	anonymised	UK Home Office share code = credential
+volunteering_application	visa_notes	yes	REVIEW	REVIEW	anonymised	immigration free text
+volunteering_application	emergency_contact_name	yes	REVIEW	REVIEW	anonymised	third-party PII
+volunteering_application	emergency_contact_phone	yes	REVIEW	REVIEW	anonymised	third-party PII
+volunteering_application	emergency_contact_relationship	yes	REVIEW	REVIEW	anonymised	third-party PII
+volunteering_application	reference_name	yes	REVIEW	REVIEW	anonymised	third-party PII
+volunteering_application	reference_email	yes	REVIEW	REVIEW	anonymised	third-party PII, via the email map
+volunteering_application	reference_phone	yes	REVIEW	REVIEW	anonymised	third-party PII
+volunteering_application	reference_job_title	yes	REVIEW	REVIEW	anonymised	third-party PII
+volunteering_application	reference_notes	yes	REVIEW	REVIEW	anonymised	free text
+volunteering_application	why_volunteer	yes	REVIEW	REVIEW	anonymised	free text
+volunteering_application	previous_experience	yes	REVIEW	REVIEW	anonymised	free text
+volunteering_application	previous_nkt_details	yes	REVIEW	REVIEW	anonymised	free text
+volunteering_application	additional_info	yes	REVIEW	REVIEW	anonymised	free text
+volunteering_application	notes	yes	REVIEW	REVIEW	anonymised	staff free text
+volunteering_application	date_notes	yes	REVIEW	REVIEW	anonymised	free text
+volunteering_application	dates_notes	yes	REVIEW	REVIEW	anonymised	free text
+volunteering_application	visit_reason_other	yes	REVIEW	REVIEW	anonymised	free text
+volunteering_application	how_heard_about_us	yes	REVIEW	REVIEW	anonymised	free text
+volunteering_application	arrival_confirmation_token	yes	REVIEW	REVIEW	anonymised	UNIQUE bearer token, rotated
+volunteering_application	age	REVIEW	REVIEW	REVIEW	kept	declared age in whole years (V0072); the date_of_birth collapse above deliberately preserves the age band, so keeping this leaks nothing further. INTEGER, so the type-based tripwire in 95-verify check 3 cannot see it - this row is a hand-written review record, and a finer age unit would need one too
+volunteering_application	skills	REVIEW	REVIEW	REVIEW	kept	jsonb of enumerated skill slugs, no free text (review if the form changes)
+volunteering_application	preferred_areas	REVIEW	REVIEW	REVIEW	kept	jsonb of area slugs
+volunteering_application	gender	REVIEW	REVIEW	REVIEW	kept	booking-logic field (DPO sign-off)
+volunteering_application	country	REVIEW	REVIEW	REVIEW	kept	country-level
+volunteering_application	passport_country	REVIEW	REVIEW	REVIEW	kept	country-level
+volunteering_application	immigration_status	REVIEW	REVIEW	REVIEW	kept	enumerated status value; free text lives in _other
+volunteering_application	visa_status	REVIEW	REVIEW	REVIEW	kept	enumerated
+volunteering_application	visa_type	REVIEW	REVIEW	REVIEW	kept	enumerated
+volunteering_application	visit_reason	REVIEW	REVIEW	REVIEW	kept	enumerated
+volunteering_application	diet	REVIEW	REVIEW	REVIEW	kept	enumerated diet slug (DPO sign-off: can imply religion/health)
+volunteering_application	form_type	no	no	no	not-pii	enum
+volunteering_application	date_flexibility	no	no	no	not-pii	enum
+volunteering_application	dates_status	no	no	no	not-pii	enum
+volunteering_application	status	no	no	no	not-pii	enum
+volunteering_application	prerequisite_status	no	no	no	not-pii	enum
+volunteering_application	passport_type	REVIEW	REVIEW	REVIEW	kept	enumerated
+volunteering_application	reference_status	no	no	no	not-pii	enum
+volunteering_application	application_source	no	no	no	not-pii	enum
+volunteering_application	start_time	no	no	no	not-pii	times
+volunteering_application	end_time	no	no	no	not-pii	times
+volunteering_application	start_date	no	no	no	not-pii	volunteering dates
+volunteering_application	end_date	no	no	no	not-pii	volunteering dates
+volunteering_application	earliest_start_date	no	no	no	not-pii	volunteering dates
+volunteering_application	latest_end_date	no	no	no	not-pii	volunteering dates
+volunteering_application	original_start_date	no	no	no	not-pii	volunteering dates
+volunteering_application	original_end_date	no	no	no	not-pii	volunteering dates
+volunteering_application	community_life_date	REVIEW	REVIEW	REVIEW	kept	consent record - must not be falsified
+volunteering_application	terms_date	REVIEW	REVIEW	REVIEW	kept	consent record - must not be falsified
+volunteering_application	uk_entry_date	REVIEW	REVIEW	REVIEW	kept	month-level immigration timeline retained for workflow testing
+volunteering_application	visa_applied_date	REVIEW	REVIEW	REVIEW	kept	immigration workflow dates
+volunteering_application	visa_approved_date	REVIEW	REVIEW	REVIEW	kept	immigration workflow dates
+volunteering_application	reference_verification_date	no	no	no	not-pii	workflow date
+volunteering_communication	subject	yes	REVIEW	REVIEW	anonymised	correspondence with the applicant
+volunteering_communication	content	yes	REVIEW	REVIEW	anonymised	correspondence with the applicant
+volunteering_communication	user	yes	REVIEW	REVIEW	anonymised	staff username
+volunteering_communication	type	no	no	no	not-pii	enum
+volunteering_communication	direction	no	no	no	not-pii	enum
+volunteering_communication	date	no	no	no	not-pii	workflow date
+volunteering_date_proposal	reason	yes	REVIEW	REVIEW	anonymised	free text
+volunteering_date_proposal	response_notes	yes	REVIEW	REVIEW	anonymised	free text
+volunteering_date_proposal	action_token	yes	REVIEW	REVIEW	anonymised	bearer token, rotated
+volunteering_date_proposal	proposed_by	no	no	no	not-pii	enum (applicant/coordinator)
+volunteering_date_proposal	status	no	no	no	not-pii	enum
+volunteering_date_proposal	proposed_start_date	no	no	no	not-pii	workflow dates
+volunteering_date_proposal	proposed_end_date	no	no	no	not-pii	workflow dates
+volunteering_date_proposal	proposed_start_time	no	no	no	not-pii	times
+volunteering_date_proposal	proposed_end_time	no	no	no	not-pii	times
+volunteering_date_proposal	response_date	no	no	no	not-pii	workflow date
+volunteering_date_proposal	action_token_expires_at	no	no	no	not-pii	token bookkeeping
+volunteering_date_proposal	action_token_used_at	no	no	no	not-pii	token bookkeeping
+volunteering_area	manager_name	yes	REVIEW	REVIEW	anonymised	staff PII
+volunteering_area	manager_email	yes	REVIEW	REVIEW	anonymised	staff PII
+volunteering_area	manager_phone	yes	REVIEW	REVIEW	anonymised	staff PII
+volunteering_area	name	no	no	no	not-pii	area name
+volunteering_area	slug	no	no	no	not-pii	area slug
+volunteering_area	icon	no	no	no	not-pii	ui
+volunteering_area	color	no	no	no	not-pii	ui
+volunteering_special_needs	reason	yes	REVIEW	REVIEW	anonymised	often health-related free text
+volunteering_special_needs	priority	no	no	no	not-pii	enum
+volunteering_special_needs	start_date	no	no	no	not-pii	planning dates
+volunteering_special_needs	end_date	no	no	no	not-pii	planning dates
+volunteering_timeline	user	yes	REVIEW	REVIEW	anonymised	staff username
+volunteering_timeline	event	yes	REVIEW	REVIEW	anonymised	may quote applicant details
+volunteering_timeline	status	no	no	no	not-pii	enum
+volunteering_assignment	*	no	no	no	not-pii	area/date links only
+volunteering_organization_config	*	no	no	no	not-pii	configuration
+-- ===== chat / support (V0019+, absent from the stale dump) ===========
+chat_message	content	yes	REVIEW	REVIEW	anonymised	live guest<->staff conversations
+chat_message	kind	no	no	no	not-pii	enum
+conversation	title	yes	REVIEW	REVIEW	anonymised	often contains the guest name/issue
+conversation	viewer_device	REVIEW	REVIEW	REVIEW	kept	device class enum
+conversation	viewer_lang	REVIEW	REVIEW	REVIEW	kept	language code
+conversation	status	no	no	no	not-pii	enum
+conversation	type	no	no	no	not-pii	enum
+conversation_participant	*	no	no	no	not-pii	person links only
+chat_presence	agent	no	no	no	not-pii	boolean staff-presence flag (verified NOT NULL boolean on the live schema, not a user-agent string)
+chat_message_reaction	emoji	no	no	no	not-pii	emoji
+dev_issue	title	yes	REVIEW	REVIEW	anonymised	may quote a guest report verbatim
+dev_issue	kind	no	no	no	not-pii	enum
+dev_issue	status	no	no	no	not-pii	enum
+-- ===== account audit (V0063+, absent from the stale dump) ============
+person_account_move	from_account_username	yes	REVIEW	REVIEW	anonymised	only surviving record of a deleted login address
+person_account_move	note	yes	REVIEW	REVIEW	anonymised	free text
+person_account_move	moved_by	REVIEW	REVIEW	REVIEW	kept	DB role name
+person_link_change	note	yes	REVIEW	REVIEW	anonymised	free text
+person_link_change	changed_by	REVIEW	REVIEW	REVIEW	kept	DB role name
+person_link_change	change_type	no	no	no	not-pii	enum
+-- V0063+ audit/consent-style date stamps (drift-check find, 2026-08-18):
+-- dates only, no identifying content; rewriting them would falsify the
+-- audit record - same reasoning as the DPO-kept consent dates.
+person	account_person_revoked_date	REVIEW	REVIEW	REVIEW	kept	audit date stamp (V0063+ migrations)
+person	address_deprecated_date	REVIEW	REVIEW	REVIEW	kept	audit date stamp (V0063+ migrations)
+person	details_confirmed_date	REVIEW	REVIEW	REVIEW	kept	confirmation record date; rewriting would falsify it
+person	details_edited_date	REVIEW	REVIEW	REVIEW	kept	audit date stamp (V0063+ migrations)
+person	gender_changed_date	REVIEW	REVIEW	REVIEW	kept	audit date stamp (V0063+ migrations)
+person	organization_deprecated_date	REVIEW	REVIEW	REVIEW	kept	audit date stamp (V0063+ migrations)
+person_link_change	new_revoked_date	REVIEW	REVIEW	REVIEW	kept	audit date stamp (V0063+ migrations)
+person_link_change	old_revoked_date	REVIEW	REVIEW	REVIEW	kept	audit date stamp (V0063+ migrations)
+-- ===== account settings (V0158) ======================================
+-- Column by column rather than ('*','kept'): a whole-table `kept` is exempt
+-- from 95-verify's email sweep, and would also admit future columns unseen.
+account_settings	settings	REVIEW	REVIEW	REVIEW	kept	front-office UI flags per account (experimental menus): the userSettings endpoint admits only booleans, integers and short [A-Za-z0-9_.:-] tokens - no spaces, quotes or @, so no free text or email address; a token could still hold a bare digit string or a dotted name, so no setting may ever store an identifier (reclassify if one does); nothing to rewrite, and testers need the flags as they were
+account_settings	updated_at	REVIEW	REVIEW	REVIEW	kept	when the account last changed a setting; says nothing beyond that
+-- ===== other rewritten tables ========================================
+cart	uuid	yes	REVIEW	REVIEW	anonymised	bearer key to a booking, rotated
+invitation	token	yes	REVIEW	REVIEW	anonymised	bearer token, rotated
+invitation	alias_first_name	yes	REVIEW	REVIEW	anonymised	direct identifier
+invitation	alias_last_name	yes	REVIEW	REVIEW	anonymised	direct identifier
+invitation	answer_seen_date	REVIEW	REVIEW	REVIEW	kept	V0157: when the inviter saw the answer to their invitation. Audit date stamp, no content; says no more about the person than usage_date beside it
+list_item	comment	yes	REVIEW	REVIEW	anonymised	per-person staff notes
+list_item	payer_id	REVIEW	REVIEW	REVIEW	kept	V0109: FK to an education-programme registrant's standing payer, copied onto the booking at conversion. Same reasoning as document.payer_id; INTEGER, review record only
+push_subscription	endpoint	yes	REVIEW	REVIEW	anonymised	stable device identifier + live push channel
+push_subscription	p256dh_key	yes	REVIEW	REVIEW	anonymised	encryption key material
+push_subscription	auth_key	yes	REVIEW	REVIEW	anonymised	encryption key material
+push_subscription	user_agent	yes	REVIEW	REVIEW	anonymised	fingerprint, nulled
+push_subscription	lang	no	no	no	not-pii	language code
+push_subscription	timezone	no	no	no	not-pii	coarse
+push_subscription	display_mode	no	no	no	not-pii	enum
+push_subscription	app_timestamp	no	no	no	not-pii	build stamp
+push_subscription	vapid_public_key	no	no	no	not-pii	public key
+push_subscription_recipient	email	yes	REVIEW	REVIEW	anonymised	via the email map
+push_subscription_recipient	user_agent	yes	REVIEW	REVIEW	anonymised	fingerprint, nulled
+push_subscription_recipient	context	no	no	no	not-pii	enum
+room_cleaning	comment	yes	REVIEW	REVIEW	anonymised	can name staff/guests
+room_cleaning	name	no	no	no	not-pii	room name
+resource_configuration	comment	yes	REVIEW	REVIEW	anonymised	room notes can name occupants
+resource_configuration	name	no	no	no	not-pii	room name
+resource_configuration	start_date	no	no	no	not-pii	config dates
+resource_configuration	end_date	no	no	no	not-pii	config dates
+resource_configuration	last_cleaning_date	no	no	no	not-pii	housekeeping
+resource_configuration	unavailable	no	no	no	not-pii	room not bookable flag (V0154); the reason is comment, anonymised above
+money_flow_priority	username	yes	REVIEW	REVIEW	anonymised	staff login when email-shaped
+-- ===== secrets =======================================================
+smtp_account	username	yes	REVIEW	REVIEW	anonymised	live SMTP credential, nulled
+smtp_account	password	yes	REVIEW	REVIEW	anonymised	live SMTP credential (plaintext!), nulled
+smtp_account	host	yes	REVIEW	REVIEW	anonymised	pointed at smtp.kbs-staging.invalid
+smtp_account	email	yes	REVIEW	REVIEW	anonymised	sender address, replaced
+domain	ftp_username	yes	REVIEW	REVIEW	anonymised	credential, nulled
+domain	ftp_password	yes	REVIEW	REVIEW	anonymised	credential, nulled
+domain	db_username	yes	REVIEW	REVIEW	anonymised	credential, nulled
+domain	db_password	yes	REVIEW	REVIEW	anonymised	credential, nulled
+domain	host	no	no	no	not-pii	infrastructure hostname
+domain	ga_account	REVIEW	REVIEW	REVIEW	kept	analytics id of a centre site
+gateway_parameter	value	REVIEW	REVIEW	REVIEW	kept	non-secret gateway config incl. organisational account addresses (reviewed), and test-only (sandbox) credentials so staging payments work; live-only rows are deleted by 20, and shared live+test rows - production credentials - have every secret or credential-shaped value overwritten (anon.is_gateway_credential) before being made test-only
+gateway_parameter	name	no	no	no	not-pii	parameter name
+gateway_company	generate_payment_url_accesscode	yes	REVIEW	REVIEW	anonymised	credential, nulled
+gateway_company	*	no	no	no	not-pii	gateway configuration
+organization	email	yes	REVIEW	REVIEW	anonymised	centre contact, replaced with orgN@kbs-staging.invalid
+organization	phone	yes	REVIEW	REVIEW	anonymised	centre contact
+organization	street	yes	REVIEW	REVIEW	anonymised	centre address (small centres run from private homes)
+organization	post_code	yes	REVIEW	REVIEW	anonymised	centre address
+organization	support_email	yes	REVIEW	REVIEW	anonymised	centre contact (V0031 column, guarded)
+organization	bunny_api_key	yes	REVIEW	REVIEW	anonymised	third-party API key, nulled
+organization	bunny_api_key_set	no	no	no	not-pii	V0111 generated column: whether the key above is set, never the key
+organization	meta_pixel_id	yes	REVIEW	REVIEW	anonymised	tracking id, nulled
+organization	ga_tracking_id	yes	REVIEW	REVIEW	anonymised	tracking id, nulled
+organization	name	no	no	no	not-pii	centre name
+organization	domain_name	no	no	no	not-pii	centre domain
+organization	city_name	REVIEW	REVIEW	REVIEW	kept	centre city
+organization	timezone	no	no	no	not-pii	timezone
+organization	terms_url_en	no	no	no	not-pii	urls
+organization	terms_url_es	no	no	no	not-pii	urls
+organization	terms_url_fr	no	no	no	not-pii	urls
+organization	terms_url_de	no	no	no	not-pii	urls
+organization	terms_url_pt	no	no	no	not-pii	urls
+organization	import_issue	REVIEW	REVIEW	REVIEW	kept	import diagnostics; reviewed, no personal data observed
+organization	audio_bunny_pull_zone_id	no	no	no	not-pii	zone id
+organization	audio_bunny_storage_zone_id	no	no	no	not-pii	zone id
+kdm_center	address	yes	REVIEW	REVIEW	anonymised	small centres run from private homes
+kdm_center	address2	yes	REVIEW	REVIEW	anonymised	nulled
+kdm_center	address3	yes	REVIEW	REVIEW	anonymised	nulled
+kdm_center	postal	yes	REVIEW	REVIEW	anonymised	postcode
+kdm_center	email	yes	REVIEW	REVIEW	anonymised	via the email map
+kdm_center	phone	yes	REVIEW	REVIEW	anonymised	phone
+kdm_center	name	no	no	no	not-pii	centre name
+kdm_center	city	REVIEW	REVIEW	REVIEW	kept	city-level
+kdm_center	state	REVIEW	REVIEW	REVIEW	kept	region-level
+kdm_center	type	no	no	no	not-pii	enum
+kdm_center	photo	REVIEW	REVIEW	REVIEW	kept	published centre photo url
+kdm_center	web	no	no	no	not-pii	public website
+mail_account	email	yes	REVIEW	REVIEW	anonymised	sender address, replaced
+mail_account	name	REVIEW	REVIEW	REVIEW	kept	centre display name (reviewed: organisational)
+-- ===== kept whole tables (review record) =============================
+letter	*	REVIEW	REVIEW	REVIEW	kept	mail-merge TEMPLATES; may embed centre contact details - reviewed once, exempted from the sweep
+letter_type	*	no	no	no	not-pii	reference
+label	*	REVIEW	REVIEW	REVIEW	kept	i18n labels; footers may embed centre contact details - reviewed once; it (V0144: Italian text, same as the other language columns)
+bracket_pattern	*	REVIEW	REVIEW	REVIEW	kept	mail-merge machinery, templates only
+cart_message	*	REVIEW	REVIEW	REVIEW	kept	booking-page templates
+cart_message_condition	*	no	no	no	not-pii	conditions
+teacher	*	REVIEW	REVIEW	REVIEW	kept	published content on public event pages
+buddha	*	REVIEW	REVIEW	REVIEW	kept	published content
+image	*	REVIEW	REVIEW	REVIEW	kept	published content urls (teacher/org/event imagery)
+news	*	REVIEW	REVIEW	REVIEW	kept	published content
+sys_sync	*	REVIEW	REVIEW	REVIEW	kept	KBS2 sync system account name; not a personal login (review if that changes)
+db_migration	*	no	no	no	not-pii	migration engine bookkeeping
+data_protection_grant_seen	*	no	no	no	not-pii	ids only (access row, person, organization, event, event type) and when the server first alerted on the DataProtection grant (V0172)
+event_erasure_run	*	REVIEW	REVIEW	REVIEW	kept	erasure audit (V0146): per-step counts and event facts (id, name, organisation, dates), the database name and host address, timestamps, a failed run's database error text, and the staff person id who ran it - no guest data; V0168 adds the stage, kind, departure cutoff, months used and manual/auto flag; kept as the record of what was removed
+retention_policy	*	REVIEW	REVIEW	REVIEW	kept	retention periods set by the Data Protection Officer (V0168), append-only: stage, scope, organisation/event ids, months, the staff person ids who set and superseded each row, timestamps, and reason = free text the DPO types about the policy, never about a guest; kept as the record of the DPO's decisions
+-- erasure_request: DROPPED by V0174 (2026-11-19). The row stays until production has V0174: the refresh's precheck
+-- (12) refuses a production column with no row, and ignores a row for a table that does not exist. Delete it then.
+erasure_request	*	REVIEW	REVIEW	REVIEW	kept	register of GDPR erasure requests (V0165), the Data Protection Officer's: dates received, on hold until, checked, created, closed; status / verified_by / subject_kind codes; subject_id (a person id, or the booking a booker was reached through), run_id (person_erasure_run), staff person ids; outside = one boolean per processor ticked off. No name, address, phone or free text. While a request is open, subject_id ties a live person to the fact that they asked to be erased - kept as the record of the request, as person_erasure_run is
+person_erasure_run	*	REVIEW	REVIEW	REVIEW	kept	customer anonymisation audit (V0153; V0163 adds runs started from a booking made without an account: document_id = that booking, person_id = minus it): the person id acted on, per-step counts, a succeeded preview's ticked booking and member ids, until the first run more than 30 minutes later (emptied too once anybody they concern is anonymised), the database name, timestamps, a refused or failed customer run's error text (ids, refs and counts only; emptied once the person or anybody it names is anonymised; a booker run's refusal keeps its key only), and the staff person id who ran it - no name, address or free text, never who a preview listed; V0175 adds what a run covered and what other organisations kept: organisation ids and counts, never the kept bookings' ids; kept as the record of the erasure
+person_erasure_approval	*	REVIEW	REVIEW	REVIEW	kept	approvals to erase a person everywhere (V0176): per proposal (a person_erasure_run id) and organisation, a state code (pending/approved/declined/withdrawn), the staff person ids who asked and decided, and the dates asked, decided and expiring. No name, address or free text (a decline carries no reason); the subject is known only through the run. Not personal data but for the staff ids, which are the record of who agreed to an erasure - kept, as person_erasure_run.requested_by_person_id is
+-- ===== reference / config tables (whole-table not-pii) ===============
+accounting_account	*	no	no	no	not-pii	reference
+accounting_account_type	*	no	no	no	not-pii	reference
+accounting_model	*	no	no	no	not-pii	reference
+activity	*	no	no	no	not-pii	reference
+activity_state	*	no	no	no	not-pii	per-person UI state, ids only
+allocation_rule	*	no	no	no	not-pii	booking machinery
+attendance	*	no	no	no	not-pii	ids and dates only
+authorization_assignment	*	no	no	no	not-pii	ids only
+authorization_management	*	no	no	no	not-pii	ids only
+authorization_organization_admin	*	no	no	no	not-pii	ids only
+authorization_organization_user_access	*	no	no	no	not-pii	ids only, scope keys included (event_id, event_type_id V0133)
+authorization_role	*	no	no	no	not-pii	reference
+authorization_role_operation	*	no	no	no	not-pii	reference
+authorization_rule	*	no	no	no	not-pii	reference
+authorization_scope	*	no	no	no	not-pii	reference
+authorization_super_admin	*	no	no	no	not-pii	ids only
+bank	*	no	no	no	not-pii	reference
+bank_system	*	no	no	no	not-pii	reference
+bank_system_account	*	no	no	no	not-pii	account config, no personal fields observed
+book	*	no	no	no	not-pii	published content
+bookable_period	*	no	no	no	not-pii	reference
+booking_form	*	no	no	no	not-pii	form layout config
+booking_form_layout	*	no	no	no	not-pii	form layout config (street/gender columns are FLAGS, not values)
+budget	*	no	no	no	not-pii	finance config
+budget_line	*	no	no	no	not-pii	finance config
+budget_transfer	*	no	no	no	not-pii	finance config
+building	*	no	no	no	not-pii	site config
+building_zone	*	no	no	no	not-pii	site config
+centre	*	REVIEW	REVIEW	REVIEW	kept	legacy centre registry (domain/ga ids); organisational
+channel	*	no	no	no	not-pii	reference
+continent	*	no	no	no	not-pii	reference
+country	*	no	no	no	not-pii	reference
+css	*	no	no	no	not-pii	styling
+currency	*	no	no	no	not-pii	reference
+currency_support	*	no	no	no	not-pii	reference
+date_info	*	no	no	no	not-pii	reference
+day_template	*	no	no	no	not-pii	reference
+driver	*	no	no	no	not-pii	person link + flags only
+event	*	no	no	no	not-pii	event config, incl. audio_bunny_folder (V0137: a Bunny folder path) and external_audio (V0143: a delivery flag)
+event_part	*	no	no	no	not-pii	event config
+event_phase	*	no	no	no	not-pii	event config
+event_phase_coverage	*	no	no	no	not-pii	event config
+event_selection	*	no	no	no	not-pii	event config
+event_theme	*	no	no	no	not-pii	event config
+event_type	*	no	no	no	not-pii	event config, incl. audio_bunny_folder_pattern (V0137: a Bunny folder pattern) and two_carers_for_children (V0139: a boolean)
+event_type	support_email	REVIEW	REVIEW	REVIEW	kept	organisational support address, e.g. talks@<centre>.org (reviewed)
+-- operational backup tables from hand-run scripts/migrations - truncated by 20:
+account_person_link_backup	*	yes	REVIEW	REVIEW	truncated	operational backup, raw pre-migration PII
+frontend_account_dissolved_backup	*	yes	REVIEW	REVIEW	truncated	operational backup, raw pre-migration PII
+member_email_nullify_backup	*	yes	REVIEW	REVIEW	truncated	operational backup, raw pre-migration PII
+spare_owner_row_backup	*	yes	REVIEW	REVIEW	truncated	operational backup, raw pre-migration PII
+v0011_kbs2_link_backup	*	yes	REVIEW	REVIEW	truncated	operational backup, raw pre-migration PII
+v0012_kbs2_link_backup	*	yes	REVIEW	REVIEW	truncated	operational backup, raw pre-migration PII
+v0013_kbs2_link_backup	*	yes	REVIEW	REVIEW	truncated	operational backup, raw pre-migration PII
+filter	*	no	no	no	not-pii	saved back-office filters (DSQL fragments; review if operators embed names)
+issue	*	no	no	no	not-pii	support issue presets
+item	*	no	no	no	not-pii	catalogue, incl. lay_allowed and ordained_allowed (V0162: booleans about the item, who it is open to)
+item_family	*	no	no	no	not-pii	catalogue
+item_family_policy	*	no	no	no	not-pii	catalogue
+item_policy	*	no	no	no	not-pii	catalogue
+kbs1_country	*	no	no	no	not-pii	reference
+language	*	no	no	no	not-pii	reference
+list	*	no	no	no	not-pii	list names (items are classified separately)
+lt_test_event	*	no	no	no	not-pii	load-test config
+lt_test_set	*	no	no	no	not-pii	load-test config
+meal_estimation	*	no	no	no	not-pii	aggregate counts
+media	*	no	no	no	not-pii	published content
+media_consumption	*	no	no	no	not-pii	ids and counters
+method	*	no	no	no	not-pii	reference
+method_support	*	no	no	no	not-pii	reference
+metrics	*	no	no	no	not-pii	system metrics
+money_account	*	no	no	no	not-pii	finance config
+money_account_type	*	no	no	no	not-pii	reference
+money_flow	*	no	no	no	not-pii	finance config
+money_flow_type	*	no	no	no	not-pii	reference
+money_statement	*	no	no	no	not-pii	finance bookkeeping
+multiple_booking	*	no	no	no	not-pii	ids only
+operation	*	no	no	no	not-pii	reference
+operation_group	*	no	no	no	not-pii	reference
+option	*	no	no	no	not-pii	event options
+option_condition	*	no	no	no	not-pii	event options
+organization_type	*	no	no	no	not-pii	reference
+package	*	no	no	no	not-pii	catalogue
+package_item	*	no	no	no	not-pii	catalogue
+pass_template	*	no	no	no	not-pii	pass layout config
+playlist	*	no	no	no	not-pii	published content
+podcast	*	no	no	no	not-pii	published content
+policy_scope	*	no	no	no	not-pii	reference
+pool	*	no	no	no	not-pii	allocation config
+pool_allocation	*	no	no	no	not-pii	ids only
+rate	*	no	no	no	not-pii	pricing config
+resource	*	no	no	no	not-pii	room config, incl. setup_beds and setup_date (V0142: the beds a room is set up with, and when — never who)
+role	*	no	no	no	not-pii	reference
+role_attribution	*	no	no	no	not-pii	ids only
+scheduled_boundary	*	no	no	no	not-pii	scheduling config
+scheduled_item	*	no	no	no	not-pii	scheduling config
+sector	*	no	no	no	not-pii	reference
+series	*	no	no	no	not-pii	published content (V-era table)
+site	*	no	no	no	not-pii	site config
+site_item_family	*	no	no	no	not-pii	site config
+smtp_quota	*	no	no	no	not-pii	quota config
+sold_out_item	*	no	no	no	not-pii	ids only (V-era table)
+stock	*	no	no	no	not-pii	inventory
+stock_transfer	*	no	no	no	not-pii	inventory
+subscription	*	no	no	no	not-pii	person link + newsletter flag (the flag is the consent record - preserved)
+support_report	*	no	no	no	not-pii	ids and timestamps
+tag	*	no	no	no	not-pii	reference
+tagged	*	no	no	no	not-pii	ids only
+third_party	*	no	no	no	not-pii	reference
+timeline	*	no	no	no	not-pii	scheduling config
+timezone	*	no	no	no	not-pii	reference
+topic	*	no	no	no	not-pii	reference
+vat	*	no	no	no	not-pii	reference
+video	*	no	no	no	not-pii	published content
+visibility	*	no	no	no	not-pii	reference
+warehouse	*	no	no	no	not-pii	inventory
