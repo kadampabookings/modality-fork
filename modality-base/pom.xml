@@ -72,6 +72,7 @@
         <module>modality-base-frontoffice-max-plugin</module>
         <module>modality-base-frontoffice-min-plugin</module>
         <module>modality-base-frontoffice-utility</module>
+        <module>modality-base-server-dataclassification</module>
         <module>modality-base-server-datasource-plugin</module>
         <module>modality-base-server-dbmigration-plugin</module>
         <module>modality-base-server-geoimport-plugin</module>

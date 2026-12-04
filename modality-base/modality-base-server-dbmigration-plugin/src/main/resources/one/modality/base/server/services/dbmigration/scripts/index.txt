@@ -189,3 +189,4 @@ V0187__backoffice_login_and_account_dates.sql
 V0190__login_reset_mail_recipient.sql
 V0191__device_login_attempt_owner.sql
 V0192__approval_kind_new_login.sql
+V0194__drop_task_metrics.sql

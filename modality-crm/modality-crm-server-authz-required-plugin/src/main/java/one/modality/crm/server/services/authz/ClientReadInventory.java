@@ -1,6 +1,7 @@
 package one.modality.crm.server.services.authz;
 
 import dev.webfx.platform.console.Console;
+import dev.webfx.stack.db.query.ClientQueryGuard;
 import dev.webfx.stack.db.query.ClientReadInspectionRegistry;
 import dev.webfx.stack.session.state.RestrictedPrincipalRegistry;
 import dev.webfx.stack.session.state.ThreadLocalStateHolder;
@@ -279,12 +280,21 @@ final class ClientReadInventory implements ClientReadInspectionRegistry.ReadInsp
         // So: every occurrence, with the running total IN the line, so one log entry answers "how many so
         // far" without anyone having to count them. Capped only against a client minting them deliberately,
         // and the cap keeps the powers of ten so the count stays legible past it.
-        long n = capabilityReads.incrementAndGet();
-        if (n > MAX_CAPABILITY_LINES && !ClientWriteInventory.isPowerOfTen(n))
+        //
+        // PER COLUMN, for the reason spelled out on onObservedColumnRead below: one tally shared between two
+        // watched columns lets the busier one spend the cap and silence the quieter one's first read, and a
+        // joined list stops `CAPABILITY-READ <column>` matching a column that is not first. Only cart.uuid is
+        // watched this way today, so neither bites yet — which is exactly when a latent trap gets left in.
+        if (columns == null)
             return;
-        logger.accept("🛡 " + (unanalysable ? "CAPABILITY-UNREADABLE " : "CAPABILITY-READ ")
-                      + String.join(",", columns == null ? new String[0] : columns)
-                      + " (#" + n + ") by " + callerClass() + ": " + maskedStatement);
+        String caller = callerClass();
+        String prefix = unanalysable ? "CAPABILITY-UNREADABLE " : "CAPABILITY-READ ";
+        for (String column : columns) {
+            long n = capabilityReads.computeIfAbsent(column, c -> new AtomicLong()).incrementAndGet();
+            if (n > MAX_CAPABILITY_LINES && !ClientWriteInventory.isPowerOfTen(n))
+                continue;
+            logger.accept("🛡 " + prefix + column + " (#" + n + ") by " + caller + ": " + maskedStatement);
+        }
     }
 
     /**
@@ -299,21 +309,70 @@ final class ClientReadInventory implements ClientReadInspectionRegistry.ReadInsp
      * a client still read it was to deny it and wait to be told. Every occurrence is logged, with the running
      * total in the line, for the reason written on the capability watch above: a throttle that manufactures the
      * all-clear it is consulted for is worse than no instrument.
+     *
+     * <h3>One line and one tally PER COLUMN, which is not a formatting preference</h3>
+     *
+     * <p>This logged one line per STATEMENT, listing the watched columns it touched, against ONE global
+     * counter — correct while exactly one column was watched, and quietly wrong the moment a second is. Two
+     * things break at two columns:
+     *
+     * <ul>
+     *   <li><b>A shared cap lets a noisy column silence a quiet one.</b> Past {@link #MAX_CAPABILITY_LINES}
+     *       the watch falls back to powers of ten. With one tally, a column a live screen reads all day
+     *       spends that budget, and the FIRST read of a column nobody expected to be read is then dropped —
+     *       the single observation the whole instrument exists to catch. Worse, it would be dropped from
+     *       {@code mail.content}'s tally too, which is watched here while a flat deny waits on a quiet week:
+     *       a cap spent by other columns would manufacture exactly the quiet week that restores a rule.</li>
+     *   <li><b>A joined list breaks the documented filters.</b> {@code OBSERVED-READ mail.content} is written
+     *       in {@link ClientReadSecrets} and in the prod-log census as the way to find these, and it only
+     *       matches while that column is first in the list. One line per column makes the name always follow
+     *       the prefix, so a filter means what it says whatever else the statement touched.</li>
+     * </ul>
+     *
+     * <p>So: a statement touching three watched columns logs three lines, each with that column's own running
+     * total. Each column is a separate decision about a separate secret, and merging their counts answers none
+     * of them.
      */
     @Override
-    public void onObservedColumnRead(String maskedStatement, String[] columns) {
-        long n = observedReads.incrementAndGet();
-        if (n > MAX_CAPABILITY_LINES && !ClientWriteInventory.isPowerOfTen(n))
+    public void onObservedColumnRead(String statement, String[] columns) {
+        if (columns == null)
             return;
-        logger.accept("🛡 OBSERVED-READ " + String.join(",", columns == null ? new String[0] : columns)
-                      + " (#" + n + ") by " + callerClass() + ": " + maskedStatement);
+        // MASKED HERE, and the parameter is deliberately not called maskedStatement like its three siblings.
+        // This is the one notification path the registry hands over RAW: notifyObservedCapabilityColumnRead
+        // and notifyUndescribableStatement both call ClientQueryGuard.maskLiterals before dispatching, and
+        // notifyObservedColumnRead does not. Nothing marks the difference, and the inspector's parameter was
+        // named maskedStatement, which asserted the property instead of providing it.
+        //
+        // The literals in a client statement are where a surname, an email or a share code would be, and
+        // this method's output goes to CloudWatch, which is outside the reach of the erasure tooling. It
+        // mattered little while mail.content was the only flat-watched column; from 2026-12-03 there are
+        // eight, volunteering_application.share_code among them.
+        //
+        // The registry was fixed later the same day (webfx-stack-fork), so this now masks an already-masked
+        // statement. It stays: masking twice is harmless — a '?' has no literal left to find — and an
+        // inspector that writes a client's statement to a durable log should not depend on being handed a
+        // safe one. See docs/security/client-read-watch-registry-gaps.md.
+        String masked = statement == null ? "(none)" : ClientQueryGuard.maskLiterals(statement);
+        String caller = callerClass(); // one stack walk for the statement, not one per column
+        for (String column : columns) {
+            long n = observedReads.computeIfAbsent(column, c -> new AtomicLong()).incrementAndGet();
+            if (n > MAX_CAPABILITY_LINES && !ClientWriteInventory.isPowerOfTen(n))
+                continue;
+            logger.accept("🛡 OBSERVED-READ " + column + " (#" + n + ") by " + caller + ": " + masked);
+        }
     }
 
-    /** Occurrences of a flat-watched column, counted apart from the capability watch. */
-    private final AtomicLong observedReads = new AtomicLong();
+    /**
+     * Occurrences per flat-watched column, counted apart from the capability watch and apart from each other.
+     *
+     * <p>Unbounded in principle, bounded in fact: only a column named in {@link ClientReadSecrets#declare()}
+     * can ever be a key, so the map holds at most what that method declares. Nothing a client sends can add
+     * one.
+     */
+    private final Map<String, AtomicLong> observedReads = new ConcurrentHashMap<>();
 
-    /** Occurrences, not shapes: the watch is counting how OFTEN, not how many ways. */
-    private final AtomicLong capabilityReads = new AtomicLong();
+    /** Occurrences per watched capability column — not shapes: the watch counts how OFTEN, not how many ways. */
+    private final Map<String, AtomicLong> capabilityReads = new ConcurrentHashMap<>();
 
     /**
      * Past this many lines the watch falls back to powers of ten. High enough that a real stale-client rate
@@ -323,7 +382,7 @@ final class ClientReadInventory implements ClientReadInspectionRegistry.ReadInsp
 
     /** Occurrences seen so far — for a check, and for anyone asking the count without reading the log. */
     long capabilityReadCount() {
-        return capabilityReads.get();
+        return capabilityReads.values().stream().mapToLong(AtomicLong::get).sum();
     }
 
     /**
