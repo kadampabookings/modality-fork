@@ -349,6 +349,10 @@ public final class ProtectedEntityWritesJob implements ApplicationJob {
         // The read half of the same item, narrowly: not read authorisation, which is later, but the columns whose
         // disclosure is a way in. Registered here for the same reason as the inventory above.
         ClientReadSecrets.declare();
+        // And the same instrument for a different reason: tables no KBS3 client reads at all, closed so
+        // that none ever starts to by accident. Surface rather than secrecy, which is why it is a list of
+        // its own rather than more lines in the one above.
+        ClientReadUnusedTables.declare();
         // And step 0 of the READ plan, the twin of the write inventory: learn what the clients read before
         // writing the rule that constrains the rest. Reads are the larger half of item 6 by exposure and the
         // half with no rule at all yet, so the inventory is what the rule will be written from.

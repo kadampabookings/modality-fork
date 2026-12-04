@@ -1,0 +1,74 @@
+-- V0194: drop task_metrics — a KBS2-era performance-observation table whose feature is
+-- disabled and whose rows are gone. It is removed rather than secured because of what it
+-- was built to hold: `statement` (varchar 65536) and `parameters` (varchar 16384) captured
+-- raw SQL WITH ITS BIND VALUES, beside username, user_ip, user_agent and session_id. A
+-- table of other people's query parameters is about as direct a personal-data store as this
+-- schema has, and the right fix for a dead one is deletion, not a deny rule.
+--
+-- What it closes, beyond the data itself:
+--   • it is one of the 140 tables a client can NAME in DQL (no entity class is needed for
+--     that — a domain class is enough), and nothing in ClientReadSecrets denied it;
+--   • its six text columns sat in scripts/gdpr-erasure/manifest.tsv as kept/kept/kept, with
+--     the reason "no document FK, so no routine can scope it; open: date-based purge, a
+--     legacy decision". That open question is answered by removing the subject rather than
+--     by writing the retention policy nobody wrote.
+--
+-- CONFIRMED EMPTY ON PRODUCTION, 2026-12-03. David ran
+--
+--     SELECT count(*), min(start_time), max(start_time) FROM task_metrics;
+--
+-- and it answered 0, with both dates NULL. So this drops an empty shell, not personal data,
+-- which is what makes it an ordinary schema change rather than an erasure needing the DPO.
+--
+-- It had to be production: staging would have answered zero whatever production held, because
+-- anon.manifest classifies the table '*','truncated' and every refresh empties it. A zero read
+-- there is a fact about the anonymiser.
+--
+-- What the zero does NOT establish, and the reason the writer still has to go: with no rows
+-- there are no dates, so nothing here says WHEN the writes stopped, or that the insert path is
+-- gone rather than merely idle. Zero rows is good evidence that nothing writes today; only the
+-- KBS2 source says nothing can write tomorrow.
+--
+-- MUST deploy together with: the KBS2-side removal of the domain class (system.script +
+-- DomainModel/DomainModelSnapshot regeneration) and of the disabled writer. Order matters.
+-- Dropping the table while the domain class remains leaves a nameable class over a missing
+-- relation: DQL still compiles and then fails at runtime with "relation does not exist".
+-- Removing the class first is harmless — unreachable and empty is strictly safer than today.
+-- So: class first, or both together; never the table alone.
+--
+-- Hence: "disabled" is not "removed". If KBS2 still carries the insert path behind a flag,
+-- this turns a dormant flag into a runtime error the day somebody flips it. Delete the writer.
+--
+-- The two manifests move at DIFFERENT times, and that asymmetry is the trap in this change:
+--
+--   • scripts/gdpr-erasure/manifest.tsv loses its six rows HERE, in this change, because
+--     check-erasure-manifest.py builds its schema as the committed dump with every migration
+--     REPLAYED on top. The moment this file exists the table is gone from its view and the
+--     rows name something the schema no longer has.
+--   • anon.manifest (scripts/gdpr-anonymise/10-anon-helpers.sql) KEEPS its row until this
+--     migration has deployed to production, because 12-manifest-precheck.sql compares the
+--     manifest against PRODUCTION's columns, which lag. Removing the row early does not leak
+--     — it fails closed — but it blocks the next staging refresh. Delete it in a follow-up,
+--     after the deploy, bumping script_version as usual.
+--
+-- No change is needed to 20-anonymise.sql: its truncate set is derived from anon.manifest,
+-- so it follows that row, and its section 4 trigger list resolves each name through
+-- to_regclass() and filters on IS NOT NULL, so a dropped table falls out on its own.
+--
+-- Dependencies, read off scripts/kbs-database-structure.sql on 2026-12-03 (every line in it
+-- that names the table): the primary key task_metrics_pkey, the column-owned sequence
+-- task_metrics_id_seq with its DEFAULT, the index task_metrics_parent_idx, and ONE foreign
+-- key -- task_metrics_parent_id_fkey, which points at task_metrics(id) itself. No other table
+-- references it, there are no views on it and no triggers. A plain DROP TABLE therefore
+-- suffices and no CASCADE is wanted: the index, the primary key and a SELF-referencing
+-- constraint all go with their own table, and CASCADE would only hide a dependency arriving
+-- later. The explicit DROP SEQUENCE IF EXISTS is a no-op safety net for a standalone sequence,
+-- as in V0009. Idempotent via IF EXISTS.
+--
+-- NOT EXECUTED ANYWHERE. This machine has neither Docker nor a running postgres, so the two
+-- statements have been read and not run. They are the V0009 shape verbatim; the risk left is
+-- a dependency created in production after the dump above was taken, which DROP TABLE would
+-- report by refusing.
+
+DROP TABLE IF EXISTS public.task_metrics;
+DROP SEQUENCE IF EXISTS public.task_metrics_id_seq;

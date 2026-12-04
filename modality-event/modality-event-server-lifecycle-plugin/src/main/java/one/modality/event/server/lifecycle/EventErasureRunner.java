@@ -5,6 +5,7 @@ import dev.webfx.platform.console.Console;
 import dev.webfx.platform.util.vertx.VertxAsync;
 import dev.webfx.platform.util.vertx.VertxInstance;
 import dev.webfx.stack.db.datasource.ConnectionDetails;
+import dev.webfx.stack.db.datasource.DatabaseSslMode;
 import dev.webfx.stack.db.datasource.LocalDataSource;
 import dev.webfx.stack.db.datasource.LocalDataSourceService;
 import dev.webfx.stack.db.query.QueryArgumentBuilder;
@@ -14,6 +15,7 @@ import dev.webfx.stack.orm.datasourcemodel.service.DataSourceModelService;
 import dev.webfx.stack.session.state.StateAccessor;
 import dev.webfx.stack.session.state.ThreadLocalStateHolder;
 import io.vertx.core.net.ClientSSLOptions;
+import io.vertx.core.net.PemTrustOptions;
 import io.vertx.pgclient.PgConnectOptions;
 import io.vertx.pgclient.PgConnection;
 import io.vertx.pgclient.PgException;
@@ -672,12 +674,13 @@ final class EventErasureRunner {
     }
 
     /**
-     * A connection of the run's own, with the pooled provider's options exactly: TLS preferred and, as there,
-     * trusted without verifying the chain — RDS's CA is not in the JVM's store (see that provider's comment).
+     * A connection of the run's own, with the pooled provider's options exactly, TLS included: the datasource's
+     * sslMode and sslRootCert decide whether the server's certificate is checked, as they do for the pool.
      *
-     * <p>KEEP IN SYNC with VertxLocalPostgresQuerySubmitServiceProvider (webfx-stack-db-querysubmit-vertx): that
-     * comment plans VERIFY_FULL against the RDS CA, and when it lands this copy must follow, or the one connection
-     * that erases data would stay on trust-all. A shared factory would need a webfx-stack change; not done here.
+     * <p>KEEP IN SYNC with VertxLocalPostgresQuerySubmitServiceProvider.applySsl() (webfx-stack-db-querysubmit-vertx),
+     * which documents each mode: this is the one connection that erases data, so it must never be weaker than the
+     * pool's. Calling that method instead would make this module depend on that one (a WebFX-managed pom.xml and
+     * module-info.java change), so the mapping - mechanical, every decision is DatabaseSslMode's - is copied here.
      */
     static io.vertx.core.Future<PgConnection> connect() {
         // The default data source model's id (getDefaultDataSourceModel().getDataSourceId() is the same "MDS")
@@ -691,8 +694,17 @@ final class EventErasureRunner {
             .setDatabase(cd.getDatabaseName())
             .setUser(cd.getUsername())
             .setPassword(cd.getPassword());
-        connectOptions.setSslMode(SslMode.PREFER);
-        connectOptions.setSslOptions(new ClientSSLOptions().setTrustAll(true));
+        DatabaseSslMode mode = cd.getSslMode();
+        connectOptions.setSslMode(SslMode.valueOf(mode.name())); // same constant names
+        ClientSSLOptions sslOptions = new ClientSSLOptions();
+        if (mode.verifiesCertificate()) {
+            String caPath = cd.getSslRootCertPath();
+            if (caPath != null && !caPath.isBlank())
+                sslOptions.setTrustOptions(new PemTrustOptions().addCertPath(caPath));
+            sslOptions.setHostnameVerificationAlgorithm(mode.verifiesHostName() ? "HTTPS" : "");
+        } else if (mode != DatabaseSslMode.DISABLE)
+            sslOptions.setTrustAll(true);
+        connectOptions.setSslOptions(sslOptions);
         return PgConnection.connect(VertxInstance.getVertx(), connectOptions);
     }
 
