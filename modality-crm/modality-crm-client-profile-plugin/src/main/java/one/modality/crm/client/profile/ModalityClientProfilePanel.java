@@ -1,28 +1,25 @@
 package one.modality.crm.client.profile;
 
+import dev.webfx.extras.action.Action;
+import dev.webfx.extras.action.ActionBinder;
+import dev.webfx.extras.i18n.I18n;
+import dev.webfx.extras.i18n.operations.ChangeLanguageRequest;
+import dev.webfx.extras.i18n.operations.ChangeLanguageRequestEmitter;
+import dev.webfx.extras.operation.action.OperationActionFactoryMixin;
 import dev.webfx.extras.switches.Switch;
 import dev.webfx.extras.theme.layout.FXLayoutMode;
 import dev.webfx.extras.theme.luminance.FXLuminanceMode;
 import dev.webfx.extras.theme.palette.FXPaletteMode;
 import dev.webfx.extras.util.layout.Layouts;
-import dev.webfx.extras.visual.controls.grid.VisualGrid;
 import dev.webfx.kit.util.properties.FXProperties;
 import dev.webfx.platform.util.collection.Collections;
 import dev.webfx.stack.authn.UserClaims;
 import dev.webfx.stack.authn.logout.client.operation.LogoutRequest;
-import dev.webfx.extras.i18n.I18n;
-import dev.webfx.extras.i18n.operations.ChangeLanguageRequest;
-import dev.webfx.extras.i18n.operations.ChangeLanguageRequestEmitter;
 import dev.webfx.stack.orm.datasourcemodel.service.DataSourceModelService;
-import dev.webfx.stack.orm.dql.DqlStatement;
 import dev.webfx.stack.orm.entity.Entities;
 import dev.webfx.stack.orm.entity.controls.entity.selector.ButtonSelectorParameters;
 import dev.webfx.stack.orm.entity.controls.entity.selector.EntityButtonSelector;
-import dev.webfx.stack.orm.reactive.mapping.entities_to_visual.ReactiveVisualMapper;
 import dev.webfx.stack.session.state.client.fx.FXUserClaims;
-import dev.webfx.extras.action.Action;
-import dev.webfx.extras.action.ActionBinder;
-import dev.webfx.extras.operation.action.OperationActionFactoryMixin;
 import javafx.application.Platform;
 import javafx.geometry.Insets;
 import javafx.geometry.Point2D;
@@ -35,8 +32,8 @@ import javafx.scene.control.Label;
 import javafx.scene.effect.DropShadow;
 import javafx.scene.layout.*;
 import javafx.scene.paint.Color;
-import one.modality.base.client.mainframe.fx.FXMainFrameDialogArea;
 import one.modality.base.client.activity.ModalityButtonFactoryMixin;
+import one.modality.base.client.mainframe.fx.FXMainFrameDialogArea;
 import one.modality.base.client.profile.fx.FXProfile;
 import one.modality.base.shared.entities.Organization;
 import one.modality.base.shared.entities.Person;
@@ -60,8 +57,6 @@ final class ModalityClientProfilePanel {
         OperationActionFactoryMixin actionFactory = new OperationActionFactoryMixin() {};
 
         Hyperlink identityLink = new Hyperlink();
-        VisualGrid roleGrid = new VisualGrid();
-        roleGrid.setFullHeight(true);
 
         FXProperties.runNowAndOnPropertiesChange(() -> {
             Person userPerson = FXUserPerson.getUserPerson();
@@ -77,19 +72,10 @@ final class ModalityClientProfilePanel {
                         && Entities.getPrimaryKey(FXOrganizationId.getOrganizationId()) == null) {
                     FXOrganization.setOrganization(userPerson.getOrganization());
                 }
-                ReactiveVisualMapper.createReactiveChain(null)
-                    .setDataSourceModel(userPerson.getStore().getDataSourceModel())
-                    .always( // language=JSON5
-                        "{class: 'AuthorizationAssignment', columns: [{expression: 'role.name', label:'Role', textAlign: 'center'},{expression: 'management.manager.fullName', label:'Granted by', textAlign: 'center'}]}")
-                    .always(DqlStatement.where("active and management.user=$1", userPerson))
-                    .visualizeResultInto(roleGrid)
-                    .start();
             } else {
                 UserClaims userClaims = FXUserClaims.getUserClaims();
                 identityLink.setText(userClaims == null ? null : userClaims.email());
                 identityLink.setOnAction(null);
-                roleGrid.visualResultProperty().unbind();
-                roleGrid.setVisualResult(null);
             }
         }, FXUserPerson.userPersonProperty(), FXUserClaims.userClaimsProperty());
 
@@ -139,9 +125,7 @@ final class ModalityClientProfilePanel {
 
         vBox.getChildren().setAll(
                 identityLink,
-                //rolesBox,
                 organizationSelector.getButton(),
-                roleGrid,
                 langButton,
                 compactModeHBox,
                 darkModeHBox,

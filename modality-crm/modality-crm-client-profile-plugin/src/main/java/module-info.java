@@ -19,17 +19,14 @@ module modality.crm.client.profile.plugin {
     requires webfx.extras.switches;
     requires webfx.extras.theme;
     requires webfx.extras.util.layout;
-    requires webfx.extras.visual.grid;
     requires webfx.kit.util;
     requires webfx.platform.boot;
     requires webfx.platform.util;
     requires webfx.stack.authn;
     requires webfx.stack.authn.logout.client;
     requires webfx.stack.orm.datasourcemodel.service;
-    requires webfx.stack.orm.dql;
     requires webfx.stack.orm.entity;
     requires webfx.stack.orm.entity.controls;
-    requires webfx.stack.orm.reactive.visual;
     requires webfx.stack.session.state.client.fx;
 
     // Exported packages
