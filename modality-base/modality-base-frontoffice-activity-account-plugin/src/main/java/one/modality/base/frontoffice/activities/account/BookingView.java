@@ -35,7 +35,7 @@ import java.util.List;
  */
 public final class BookingView {
 
-    private static final String BOOKING_EVENT_REQUIRED_FIELDS = "event.(name,label,image.url,live,startDate,endDate,venue.(name,label,country),organization.country)";
+    private static final String BOOKING_EVENT_REQUIRED_FIELDS = "event.(name,label,live,startDate,endDate,venue.(name,label,country),organization.country)";
     private static final String BOOKING_PERSON_REQUIRED_FIELDS = "ref,person_firstName,person_lastName";
     //private static final String BOOKING_STATUS_REQUIRED_FIELDS = BookingStatus.BOOKING_REQUIRED_FIELDS;
     public  static final String BOOKING_REQUIRED_FIELDS = BOOKING_EVENT_REQUIRED_FIELDS + "," + BOOKING_PERSON_REQUIRED_FIELDS; // + "," + BOOKING_STATUS_REQUIRED_FIELDS;

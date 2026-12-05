@@ -125,11 +125,20 @@ import dev.webfx.stack.db.query.ClientReadDenyList;
  * stopped reaching the classes, and the classes left the model — taking {@code AccountingAccountType} with
  * {@code AccountingAccount}. Removal beats a deny, so none of the five is or needs to be on this list.
  *
- * <p><b>{@code Image} is the one that stays, because the old reason for holding it back was the right one
- * and the declaration's was wrong.</b> Its row said {@code none — KBS2 only - not used by KBS3}; the
- * signed-in front office reads it on every order card ({@code event.(...,image.url,...)} in
- * map-order.ts). Its row now says {@code fo}. Three live fields point at it, so no FK cut would have
- * moved it either — and a deny would break the orders page, which is what "live path" meant here.
+ * <p><b>{@code Image} went too, and it is the one worth reading twice</b>, because every judgement made
+ * about it in a day was wrong before the last one. Its row said {@code none — KBS2 only - not used by
+ * KBS3}; the signed-in front office did ask for it ({@code event.(...,image.url,...)} in map-order.ts),
+ * so the row was corrected to {@code fo} and the class kept — three live fields pointed at it, so no FK
+ * cut would have moved it, and a deny would have broken the orders page.
+ *
+ * <p>Then the fetch turned out to go nowhere. {@code map-order.ts} mapped the value to a field no
+ * component read; the order card builds its cover from the CDN, keyed on the event id. The Java the port
+ * copied from did the same — {@code OrderCard}'s select named {@code image.url} and the file never
+ * mentioned it again — and the two Java readers that DID draw it live in the GWT front office, which has
+ * left the build. So the honest answer was neither {@code none} nor {@code fo}: nothing should have been
+ * loading it. The fetches are deleted, the three foreign keys deprecated, and the class is out of the
+ * model, so its row is gone with it. <b>"Who reads it" is two questions — who asks the server for it, and
+ * who does anything with the answer.</b> The declaration can only ever record the first.
  *
  * <p><b>Four more were held back, for a day, because something still READ them</b> — which no amount of
  * foreign-key analysis can see. Each of the four was declared {@code none} — "nothing in KBS3 reads it" —
