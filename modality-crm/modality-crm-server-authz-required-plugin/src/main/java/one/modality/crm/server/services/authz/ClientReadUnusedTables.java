@@ -14,6 +14,27 @@ import dev.webfx.stack.db.query.ClientReadDenyList;
  * experiments that the KBS3 clients have no use for and never ask about. The reason to refuse them is
  * surface, not secrecy, and the honest way to say that is a separate list with its own name.
  *
+ * <h3>Nineteen of these are now unnameable as well as denied — and the list still stands</h3>
+ *
+ * <p>On 2026-12-05 the domain model stopped carrying the classes for nineteen of these twenty-one. The
+ * generator that writes {@code DomainModelSnapshot.json} now drops every class KBS2 marks deprecated that
+ * no live class can still reach by a foreign key, and the snapshot is what the server compiles DQL
+ * against — so a client cannot name those tables at all, which is strictly stronger than being refused
+ * when it does. Only {@code accounting_account_type} (reachable through {@code ItemFamily.account}) and
+ * {@code driver} (never deprecated in KBS2) are still nameable.
+ *
+ * <p><b>Nothing was removed from this file, and that is deliberate.</b> Absence is not enforcement. KBS2's
+ * {@code system.script} still holds every one of those {@code CLASS} rows — it has to, KBS2 uses some of
+ * them — so a future regeneration, or somebody clearing a {@code deprecated} flag, puts a class back. On
+ * that day this list is the thing between a client and the table while somebody notices. What notices is
+ * {@code ModelReachabilityCheck}, which holds the retirement list in {@code ClientReadDenyProbes} against
+ * the loaded model on every CI run and fails if a retired name becomes nameable again, or stops being
+ * denied here.
+ *
+ * <p>The consequence for measurement is that nineteen deny probes were retired rather than left green:
+ * {@code REFUSED_FOR_EVERY_CALLER} only holds on {@code CLIENT_READ_DENIED}, and a statement that no
+ * longer compiles is refused by the parser instead — which reads as "nothing was proven", not as a pass.
+ *
  * <p><b>THREE of the twenty-one have an edge onto a person, and this count has now been wrong twice.</b>
  * The first draft of this paragraph said one; the second said two; the five tables added on 2026-12-05
  * brought a third, and it is the sharpest of them. {@code driver} is {@code person_id} plus three booleans
@@ -284,7 +305,9 @@ final class ClientReadUnusedTables {
         // addresses rather than this table.
         ClientReadDenyList.denyTable("metrics");
         Console.log("🛡 Client queries may not read the 21 tables no KBS3 client uses"
-                    + " (KBS2-only, deprecated and KBSX); the 5 left readable on 2026-12-04 joined on"
-                    + " 2026-12-05, once their readers went — see ClientReadUnusedTables");
+                    + " (KBS2-only, deprecated and KBSX). Nineteen of them are also beyond NAMING since"
+                    + " 2026-12-05 — the domain model dropped their classes — so this list is what stands"
+                    + " there if one ever comes back; two, accounting_account_type and driver, are still"
+                    + " nameable and are what the deny probes measure. See ClientReadUnusedTables");
     }
 }
