@@ -14,14 +14,23 @@ import dev.webfx.stack.db.query.ClientReadDenyList;
  * experiments that the KBS3 clients have no use for and never ask about. The reason to refuse them is
  * surface, not secrecy, and the honest way to say that is a separate list with its own name.
  *
- * <h3>Nineteen of these are now unnameable as well as denied — and the list still stands</h3>
+ * <h3>Twenty of these are now unnameable as well as denied — and the list still stands</h3>
  *
- * <p>On 2026-12-05 the domain model stopped carrying the classes for nineteen of these twenty-one. The
- * generator that writes {@code DomainModelSnapshot.json} now drops every class KBS2 marks deprecated that
- * no live class can still reach by a foreign key, and the snapshot is what the server compiles DQL
- * against — so a client cannot name those tables at all, which is strictly stronger than being refused
- * when it does. Only {@code accounting_account_type} (reachable through {@code ItemFamily.account}) and
- * {@code driver} (never deprecated in KBS2) are still nameable.
+ * <p>On 2026-12-05 the domain model stopped carrying the classes for nineteen of these twenty-one, and
+ * {@code driver} followed the same day. The generator that writes {@code DomainModelSnapshot.json} now
+ * drops every class KBS2 marks deprecated that no live class can still reach by a foreign key, and the
+ * snapshot is what the server compiles DQL against — so a client cannot name those tables at all, which
+ * is strictly stronger than being refused when it does.
+ *
+ * <p>{@code driver} came last and by a different route. Nothing about it was reachable or needed; KBS2
+ * had simply never marked the class deprecated, so the walk never considered it. Setting that one flag in
+ * KBS2's own metadata was the entire change — inside KBS2 the flag does nothing but strike the row
+ * through in its Development tree.
+ *
+ * <p>{@code accounting_account_type} is the last one still nameable, and no flag on it will change that.
+ * It is reachable two hops out: {@code ItemFamily.account} points at {@code AccountingAccount}, which
+ * points at this. The walk is transitive, so the only thing that removes it is cutting
+ * {@code ItemFamily.account} — which removes {@code AccountingAccount} with it.
  *
  * <p><b>Nothing was removed from this file, and that is deliberate.</b> Absence is not enforcement. KBS2's
  * {@code system.script} still holds every one of those {@code CLASS} rows — it has to, KBS2 uses some of
@@ -31,14 +40,15 @@ import dev.webfx.stack.db.query.ClientReadDenyList;
  * the loaded model on every CI run and fails if a retired name becomes nameable again, or stops being
  * denied here.
  *
- * <p>The consequence for measurement is that nineteen deny probes were retired rather than left green:
+ * <p>The consequence for measurement is that twenty deny probes were retired rather than left green:
  * {@code REFUSED_FOR_EVERY_CALLER} only holds on {@code CLIENT_READ_DENIED}, and a statement that no
  * longer compiles is refused by the parser instead — which reads as "nothing was proven", not as a pass.
  *
  * <p><b>THREE of the twenty-one have an edge onto a person, and this count has now been wrong twice.</b>
  * The first draft of this paragraph said one; the second said two; the five tables added on 2026-12-05
  * brought a third, and it is the sharpest of them. {@code driver} is {@code person_id} plus three booleans
- * over 45 rows, so reading it discloses which people drive and which of them manage. {@code session_user}
+ * over 45 rows, so reading it discloses which people drive and which of them manage — and it was the last
+ * of the three a client could still name, which is why it was the one worth a trip through KBS2. {@code session_user}
  * is the second: {@code session_user_user_id_fkey REFERENCES person(id)}, and the project's own anonymiser
  * already says what that means — {@code 10-anon-helpers.sql} classifies it {@code truncated} with the
  * reason "session telemetry; user_id links login sessions to persons". Beside it {@code session_agent}
@@ -305,9 +315,9 @@ final class ClientReadUnusedTables {
         // addresses rather than this table.
         ClientReadDenyList.denyTable("metrics");
         Console.log("🛡 Client queries may not read the 21 tables no KBS3 client uses"
-                    + " (KBS2-only, deprecated and KBSX). Nineteen of them are also beyond NAMING since"
+                    + " (KBS2-only, deprecated and KBSX). TWENTY of them are also beyond NAMING since"
                     + " 2026-12-05 — the domain model dropped their classes — so this list is what stands"
-                    + " there if one ever comes back; two, accounting_account_type and driver, are still"
-                    + " nameable and are what the deny probes measure. See ClientReadUnusedTables");
+                    + " there if one ever comes back; one, accounting_account_type, is still nameable and"
+                    + " is what the deny probes measure. See ClientReadUnusedTables");
     }
 }
