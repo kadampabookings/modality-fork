@@ -1,0 +1,182 @@
+# The declared visibility of every domain class: who may READ it from a client.
+#
+# This file is the DECLARATION - what SHOULD be reachable. It is not a measurement, and it holds
+# nothing that is derivable from somewhere else. The sweep (scripts/kbs sweep) reads it and reports
+# each root against what the server actually answered; scripts/read-scope-visibility-join.py in the
+# aggregate joins the two into docs/security/read-scope-visibility-join.md, which is generated.
+#
+# IT IS NOW ENFORCING, which it was not for most of its life. NoPrincipalReadPolicy refuses a client
+# caller with NO USABLE SESSION any class whose read tier is not `public` -- it asks this file, at
+# boot, through DomainClassVisibility in this same module. So a tier here is no longer only a
+# judgement to be reported against: it is the rule, and a row that is wrong is an outage or a
+# disclosure rather than a wrong line in a report.
+#
+# That is also why the file sits in modality-fork now instead of beside its reader in
+# kbs3/kbs-cli-application. kbs3 depends on modality-fork and not the reverse, so a server policy
+# could not have read it there; the alternative was a copy of the `public` tier inside the policy,
+# and the paragraph below records exactly what a copy of an enforcing list costs. One file, three
+# readers: the policy, the sweep and the window.
+#
+# ENFORCEMENT FOUND A WRONG ROW ON ITS FIRST PASS, before it shipped, which is the argument for
+# doing this at all. `MailAccount` was declared `bo`; two PUBLIC token pages read it with no
+# session, so the tier would have broken them. See its note. Nothing in a report would have caught
+# that -- the sweep asks whether the server ANSWERS, and it did.
+#
+# It carried a `write` column once, taken from FrontOfficeTablesWritePolicy.FRONT_OFFICE_ENTITIES.
+# That was a COPY of an enforcing list in another repository: add an entity to that whitelist and
+# this file would have disagreed with the policy that actually refuses writes, with nothing to
+# notice. The report gets it from the policy source instead. The rule the removal came from: a
+# hand-maintained file carries judgements, never something a machine can derive.
+#
+# read   public | g | fo | bo | super | server | none | reviewed
+#          public   a caller with no session may read it
+#          g        a guest (the cart-keyed principal)
+#          fo       a signed-in front-office member
+#          bo       the back office only
+#          super    platform super administrators only
+#          server   no client at all; the server reads it on a caller's behalf
+#          none     nothing in KBS3 reads it
+#          reviewed governed by its own read rule (a scope, the deny list); the note names it,
+#                   and neither the sweep nor the report second-guesses it
+# bounded  -      reads need not be bound to anything
+#          yes    reads must bind to the caller or to a key
+#          token  reads bind on a single-use token
+#
+# Every class in the domain model has exactly one row; VisibilityDeclarationCheck refuses a class
+# with no row and a value outside either vocabulary, so neither a model change nor a typo passes.
+#
+# A class that LEAVES the model loses its row here, and the row is not kept as a record. Twenty went
+# on 2026-12-05, when the deprecated classes no live class reaches stopped being generated into
+# DomainModelSnapshot.json, and SEVEN more the same day once the generator learned to drop a dropped
+# class's fields with it -- which made cutting a foreign key safe, and so made AccountingAccount,
+# AccountingAccountType, Activity, BookingFormLayout, Package and Sector removable.
+#
+# Image was the seventh and took the longest, because its row here was WRONG in both directions in one
+# day. It said `none - KBS2 only - not used by KBS3`; the front office did read it, so the row became
+# `fo`; and then the reader turned out to fetch `image.url` and never draw it -- the order card builds
+# its cover from the CDN. The fetch is deleted, the three foreign keys (Event/Buddha/Teacher.image) are
+# deprecated, and the class is gone, so the row goes with it. Neither `none` nor `fo` was the answer:
+# the answer was that nothing should have been loading it. It is also the one of the twenty-seven
+# with NO deny standing behind it. ClientReadUnusedTables lists tables that are KBS2-only, deprecated
+# or KBSX, and `image` is none of those -- it was a live, read class until this morning, and putting
+# it there would file it under a reason that is not its own. It is beyond NAMING exactly as the other
+# twenty-six are, because the model no longer holds the class; it is simply not denied as well.
+#
+# A judgement about a class a client cannot name is not a weaker judgement, it is a statement about
+# nothing: the sweep cannot ask, the report cannot judge, and the row's only remaining effect is to
+# make every tally here read twenty-seven higher than the model. What those rows knew lives on where
+# it still bites - ClientReadDenyProbes.unnameable() carries, per table, why it was denied and what
+# read it last, and for the twenty-one on the deny list the deny itself stands in
+# ClientReadUnusedTables in case the class ever comes back. check-visibility-declaration.py fails on
+# a row for an absent class.
+#
+class	read	bounded	note
+AllocationRule	bo	-	
+Attendance	fo	-	
+AuthorizationOrganizationAdmin	server	-	
+AuthorizationOrganizationUserAccess	bo	-	
+AuthorizationRole	bo	-	
+AuthorizationRoleOperation	bo	-	
+AuthorizationRule	bo	-	
+AuthorizationSuperAdmin	server	-	
+Book	public	-	
+BookingForm	public	-	
+BracketPattern	bo	-	Read by the back-office letters editor (letter-constants.ts). The server renders brackets too.
+Buddha	public	-	
+Building	bo	-	
+BuildingZone	bo	-	
+Cart	reviewed	token	Governed by its own read rule. Anonymous reads bind on cart.uuid (resume-payment, cart existence probe).
+Channel	server	-	
+ChatMessage	reviewed	-	Governed by its own read rule. In FrontOfficeTablesWritePolicy.FRONT_OFFICE_ENTITIES.
+ChatMessageReaction	reviewed	-	Governed by its own read rule. In FrontOfficeTablesWritePolicy.FRONT_OFFICE_ENTITIES.
+ChatPresence	reviewed	-	Governed by its own read rule. In FrontOfficeTablesWritePolicy.FRONT_OFFICE_ENTITIES.
+Continent	public	-	
+Conversation	reviewed	-	Governed by its own read rule. In FrontOfficeTablesWritePolicy.FRONT_OFFICE_ENTITIES.
+ConversationParticipant	reviewed	-	Governed by its own read rule. In FrontOfficeTablesWritePolicy.FRONT_OFFICE_ENTITIES.
+Country	public	-	
+Currency	public	-	
+DayTemplate	bo	-	
+DevIssue	super	-	
+Document	reviewed	yes	Governed by its own read rule. NoPrincipalReadPolicy.BOUNDED_ONLY_ROOTS: a caller with no session must bind.
+DocumentLine	g	-	
+Error	none	-	Written by the front office; no client reads it (DBeaver only so far).
+Event	public	-	
+EventPart	public	-	
+EventPhase	public	-	
+EventPhaseCoverage	public	-	
+EventSelection	public	-	
+EventTheme	public	-	
+EventType	public	-	
+Filter	bo	-	
+FrontendAccount	reviewed	-	Governed by its own read rule.
+GatewayCompany	reviewed	-	Governed by its own read rule.
+GatewayParameter	reviewed	-	Governed by its own read rule.
+History	bo	-	Generated server-side by HistoryRecorder in the document submit path; the back office also inserts rows directly. Not in the front-office write whitelist.
+Invitation	fo	-	
+Issue	public	-	
+Item	public	-	
+ItemFamily	public	-	
+ItemFamilyPolicy	public	-	
+ItemPolicy	public	-	
+KdmCenter	server	-	
+Label	public	-	In FrontOfficeTablesWritePolicy.FRONT_OFFICE_ENTITIES.
+Language	public	-	
+Letter	bo	-	
+LetterType	bo	-	
+List	bo	-	
+ListItem	bo	-	
+MagicLink	reviewed	-	Governed by its own read rule.
+Mail	bo	-	Written by the front office; read in the back office.
+MailAccount	reviewed	yes	Governed by its own read rule. NoPrincipalReadPolicy.BOUNDED_ONLY_ROOTS: a caller with no session must bind. The row said `bo`, and that was wrong in the way only enforcement finds: the PUBLIC token pages /volunteer/arrival/$token and /volunteer/dates/$token run `select id, email from MailAccount where organization=$1` to show the organisation's From: address, and refusing the tier would have broken both. Nothing secret is here -- the SMTP credentials sit behind smtp_account_id (SmtpAccount, `bo`) -- and client WRITES are denied outright by ClientWriteSecrets, which is the control that matters for a table whose email decides where mail goes.
+Media	public	-	
+MediaConsumption	bo	-	Written by the front office; read in the back office.
+Method	public	-	
+MethodSupport	bo	-	
+MoneyAccount	bo	-	
+MoneyAccountType	bo	-	
+MoneyFlow	bo	-	
+MoneyFlowPriority	bo	-	
+MoneyFlowType	bo	-	
+MoneyTransfer	fo	-	
+MultipleBooking	bo	-	
+News	public	-	
+Operation	public	-	
+OperationGroup	bo	-	
+Option	bo	-	Read by the back-office passes page (use-accommodation-options.ts). May be removable now in-person festivals are all on KBS3 - asked David.
+Organization	public	-	
+OrganizationType	public	-	
+PassTemplate	bo	-	
+Person	reviewed	-	Governed by its own read rule.
+PersonAccountMove	bo	-	
+PersonLinkChange	bo	-	
+Playlist	public	-	
+Podcast	public	-	
+PolicyScope	public	-	
+Pool	bo	-	
+PushSubscription	fo	-	In FrontOfficeTablesWritePolicy.FRONT_OFFICE_ENTITIES.
+PushSubscriptionRecipient	fo	-	In FrontOfficeTablesWritePolicy.FRONT_OFFICE_ENTITIES.
+Rate	public	-	
+Recipient	bo	-	In FrontOfficeTablesWritePolicy.FRONT_OFFICE_ENTITIES.
+Resource	bo	-	
+ResourceConfiguration	bo	-	
+ScheduledBoundary	public	-	
+ScheduledItem	public	-	
+Series	public	-	
+Site	public	-	
+SiteItemFamily	bo	-	
+SmtpAccount	bo	-	
+SmtpQuota	bo	-	Might be deprecated.
+SoldOutItem	public	-	
+SupportReport	fo	-	Every reader binds the person: the front office asks `where person=$1 and event=$2` (use-support-conversation), the back office the same (use-viewer-context). NOT public: the earlier row gave its presence in FrontOfficeTablesWritePolicy.FRONT_OFFICE_ENTITIES as the reason, which is a WRITE permission and says nothing about who may read. The row links a person to an issue.
+Teacher	public	-	
+Timeline	public	-	
+Topic	public	-	
+Video	public	-	
+VolunteeringApplication	public	token	The public /book-volunteer form inserts one; VolunteerWritePolicy allows only INSERT with status=new. The ONLY front-office read is `where arrivalConfirmationToken=$1` (use-volunteer-arrival-response), so the public read is token-bound as VolunteeringDateProposal's is -- it holds names, emails, phones and dates of birth, and an unbounded public read of it would be a finding. The back office reads it in full. In FrontOfficeTablesWritePolicy.FRONT_OFFICE_ENTITIES.
+VolunteeringArea	public	-	The public form loads the sector list for preferences.
+VolunteeringAssignment	bo	-	Sector assignments. Back office only.
+VolunteeringCommunication	bo	-	Communication history. Back office only.
+VolunteeringDateProposal	public	token	Read only by actionToken on /volunteer/dates/:token. The answer is written by the server (VolunteerLinkAnswers.answerDates), not the client.
+VolunteeringOrganizationConfig	public	-	The public form loads the organisation config; the arrival page reads id, name.
+VolunteeringSpecialNeeds	bo	-	Staffing needs: planning and forecasts (use-staffing-needs). Back office only.
+VolunteeringTimeline	bo	-	The back office reads the pipeline (use-pipeline-data) and inserts rows from the arrivals tab. The arrival and dates endpoints also append as the server. NOT server-only: an earlier row said so on the strength of the front office alone, and the join then nominated it as a clean denyTable candidate.

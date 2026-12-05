@@ -6,6 +6,7 @@
 module modality.crm.server.authz.required.plugin {
 
     // Direct dependencies modules
+    requires modality.base.shared.domainmodel;
     requires modality.base.shared.entities;
     requires modality.crm.server.authn.gateway.shared;
     requires modality.crm.shared.authn;
