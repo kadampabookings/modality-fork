@@ -14,10 +14,10 @@ import dev.webfx.stack.db.query.ClientReadDenyList;
  * experiments that the KBS3 clients have no use for and never ask about. The reason to refuse them is
  * surface, not secrecy, and the honest way to say that is a separate list with its own name.
  *
- * <h3>Twenty of these are now unnameable as well as denied — and the list still stands</h3>
+ * <h3>ALL twenty-one are now unnameable as well as denied — and the list still stands</h3>
  *
- * <p>On 2026-12-05 the domain model stopped carrying the classes for nineteen of these twenty-one, and
- * {@code driver} followed the same day. The generator that writes {@code DomainModelSnapshot.json} now
+ * <p>On 2026-12-05 the domain model stopped carrying the classes for nineteen of these twenty-one;
+ * {@code driver} followed the same day, and {@code accounting_account_type} last of all. The generator that writes {@code DomainModelSnapshot.json} now
  * drops every class KBS2 marks deprecated that no live class can still reach by a foreign key, and the
  * snapshot is what the server compiles DQL against — so a client cannot name those tables at all, which
  * is strictly stronger than being refused when it does.
@@ -27,10 +27,13 @@ import dev.webfx.stack.db.query.ClientReadDenyList;
  * KBS2's own metadata was the entire change — inside KBS2 the flag does nothing but strike the row
  * through in its Development tree.
  *
- * <p>{@code accounting_account_type} is the last one still nameable, and no flag on it will change that.
- * It is reachable two hops out: {@code ItemFamily.account} points at {@code AccountingAccount}, which
- * points at this. The walk is transitive, so the only thing that removes it is cutting
- * {@code ItemFamily.account} — which removes {@code AccountingAccount} with it.
+ * <p>{@code accounting_account_type} was the last, and the only one no flag of its own could reach. It
+ * sat two hops out: {@code ItemFamily.account} points at {@code AccountingAccount}, which points at this,
+ * and the walk is transitive. Cutting {@code ItemFamily.account} was the only thing that removed it, and
+ * it removed {@code AccountingAccount} too. That cut was not safe until the same day: a dropped class used
+ * to leave the field pointing at it behind, with a null foreign class, and the SQL compiler then emitted
+ * the field's own name as the column — {@code t1.account} for a table whose column is {@code account_id},
+ * compiling here and refused by Postgres. The generator now drops those field rows with the class.
  *
  * <p><b>Nothing was removed from this file, and that is deliberate.</b> Absence is not enforcement. KBS2's
  * {@code system.script} still holds every one of those {@code CLASS} rows — it has to, KBS2 uses some of
@@ -40,7 +43,7 @@ import dev.webfx.stack.db.query.ClientReadDenyList;
  * the loaded model on every CI run and fails if a retired name becomes nameable again, or stops being
  * denied here.
  *
- * <p>The consequence for measurement is that twenty deny probes were retired rather than left green:
+ * <p>The consequence for measurement is that all twenty-one deny probes were retired, not left green:
  * {@code REFUSED_FOR_EVERY_CALLER} only holds on {@code CLIENT_READ_DENIED}, and a statement that no
  * longer compiles is refused by the parser instead — which reads as "nothing was proven", not as a pass.
  *
@@ -109,14 +112,24 @@ import dev.webfx.stack.db.query.ClientReadDenyList;
  * other filter — four classes a client still READ — held five of these back for a day and is kept, in the
  * past tense, two paragraphs down, because what it found is the part worth carrying.
  *
- * <p><b>Six were dropped as FK-reachable.</b> Selecting a bare foreign key loads the target's default
- * fields, so a table deny on the target refuses a query rooted somewhere legitimate.
- * {@code scripts/read-scope-visibility-join.py} computes this from the domain model and
- * {@code docs/security/read-scope-visibility-join.md} prints it: {@code AccountingAccount}
- * (ItemFamily.account), {@code Activity} (Document.activity), {@code BookingFormLayout}
- * (Event.bookingFormLayout), {@code Image} (Buddha/Event/Teacher.image), {@code Package} (Rate.package),
- * {@code Sector} (ItemFamily.sector). {@code Document.activity} and {@code Event.image} are live paths;
- * denying those two would break pages. They need their foreign keys dealt with first, not a deny.
+ * <p><b>Six were dropped as FK-reachable, and FIVE OF THE SIX HAVE SINCE GONE ENTIRELY.</b> Selecting a
+ * bare foreign key loads the target's default fields, so a table deny on the target refuses a query rooted
+ * somewhere legitimate. {@code scripts/read-scope-visibility-join.py} computes this from the domain model
+ * and {@code docs/security/read-scope-visibility-join.md} prints it. The six were
+ * {@code AccountingAccount} (ItemFamily.account), {@code Activity} (Document.activity),
+ * {@code BookingFormLayout} (Event.bookingFormLayout), {@code Image} (Buddha/Event/Teacher.image),
+ * {@code Package} (Rate.package), {@code Sector} (ItemFamily.sector).
+ *
+ * <p>This paragraph ended "they need their foreign keys dealt with first, not a deny", and on 2026-12-05
+ * that is what happened to five of them: the five foreign keys were marked deprecated in KBS2, the walk
+ * stopped reaching the classes, and the classes left the model — taking {@code AccountingAccountType} with
+ * {@code AccountingAccount}. Removal beats a deny, so none of the five is or needs to be on this list.
+ *
+ * <p><b>{@code Image} is the one that stays, because the old reason for holding it back was the right one
+ * and the declaration's was wrong.</b> Its row said {@code none — KBS2 only - not used by KBS3}; the
+ * signed-in front office reads it on every order card ({@code event.(...,image.url,...)} in
+ * map-order.ts). Its row now says {@code fo}. Three live fields point at it, so no FK cut would have
+ * moved it either — and a deny would break the orders page, which is what "live path" meant here.
  *
  * <p><b>Four more were held back, for a day, because something still READ them</b> — which no amount of
  * foreign-key analysis can see. Each of the four was declared {@code none} — "nothing in KBS3 reads it" —
@@ -315,9 +328,9 @@ final class ClientReadUnusedTables {
         // addresses rather than this table.
         ClientReadDenyList.denyTable("metrics");
         Console.log("🛡 Client queries may not read the 21 tables no KBS3 client uses"
-                    + " (KBS2-only, deprecated and KBSX). TWENTY of them are also beyond NAMING since"
-                    + " 2026-12-05 — the domain model dropped their classes — so this list is what stands"
-                    + " there if one ever comes back; one, accounting_account_type, is still nameable and"
-                    + " is what the deny probes measure. See ClientReadUnusedTables");
+                    + " (KBS2-only, deprecated and KBSX). ALL 21 are also beyond NAMING since 2026-12-05"
+                    + " — the domain model dropped every one of their classes — so this list is what"
+                    + " stands there if one ever comes back, and no client can name one meanwhile."
+                    + " See ClientReadUnusedTables");
     }
 }

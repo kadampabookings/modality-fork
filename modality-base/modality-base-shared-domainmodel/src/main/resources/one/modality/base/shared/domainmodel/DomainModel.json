@@ -253,7 +253,6 @@
     "abandoned": "boolean",
     "absent": "boolean",
     "accountingDate": "Temporal.PlainDate",
-    "activity": "Activity",
     "arrived": "boolean",
     "attendedEvents": {
       "expr": "interpret_brackets('[attendedEvents]',id,'en')"
@@ -751,7 +750,6 @@
     "audioRecordingsDayTicket": "boolean",
     "bookingClosed": "boolean",
     "bookingClosingDate": "Temporal.PlainDate",
-    "bookingFormLayout": "BookingFormLayout",
     "bookingFormUrl": {
       "expr": "frontendUrl + (kbs3 ? 'book-event/' + id : frontendIsAngular ? 'en/event/' + id + '/fees' : '?eventid=' + id)"
     },
@@ -1093,7 +1091,6 @@
   },
   "ItemFamily": {
     "id": 36,
-    "account": "AccountingAccount",
     "code": "string",
     "icon": {
       "expr": "image('images/16/itemFamilies/' + (code != null ? code : 'generic') + '.png')"
@@ -1102,7 +1099,6 @@
     "name": "string",
     "ord": "integer",
     "perResourceLabel": "Label",
-    "sector": "Sector",
     "summaryHidden": "boolean"
   },
   "ItemFamilyPolicy": {
@@ -1856,7 +1852,6 @@
     "offDate": "Temporal.PlainDate",
     "onDate": "Temporal.PlainDate",
     "organization": "Organization",
-    "package": "Package",
     "perDay": "boolean",
     "perPerson": "boolean",
     "price": "Price",
