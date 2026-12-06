@@ -22,7 +22,7 @@ import java.util.Set;
  * <h3>The two rules, and why the back-office one is nearly free</h3>
  *
  * <p><b>A member</b> reads the bookings OF the people on their own account — reusing
- * {@link PersonReadScope#MY_ACCOUNT_PEOPLE} verbatim rather than restating it, so "who is on my account"
+ * {@link PersonReadScope#myAccountPersonIds} verbatim rather than restating it, so "who is on my account"
  * cannot drift into two different answers. The path {@code person.frontendAccount} is refused in a scope
  * condition at both injection points, hence the subquery.
  *
@@ -115,7 +115,7 @@ final class DocumentReadScope {
 
     /** The bookings of the people on the caller's own account. */
     private static final String MY_ACCOUNT_BOOKINGS =
-        "person in (select id from Person where " + PersonReadScope.MY_ACCOUNT_PEOPLE + ")";
+        "person in " + PersonReadScope.myAccountPersonIds();
 
     /**
      * A guest reads the bookings of the ONE cart their link stands for — not every booking made under
