@@ -53,7 +53,7 @@ person	admin2_name	REVIEW	REVIEW	REVIEW	kept	region-level
 person	country_name	REVIEW	REVIEW	REVIEW	kept	country-level
 person	country_code	REVIEW	REVIEW	REVIEW	kept	country-level
 person	nationality	REVIEW	REVIEW	REVIEW	kept	drives visa/pricing logic; country-sized bucket (DPO sign-off)
-person	organization_name	REVIEW	REVIEW	REVIEW	kept	Kadampa centre name, organisational not personal
+person	organization_name	REVIEW	REVIEW	REVIEW	kept	Kadampa centre name, organisational not personal; David's review 2026-12-06: personal = yes proposed -- the centre of an identified person, as for city_name, and can reveal a religious belief; left REVIEW pending the DPO
 -- Not required by check 3 (booleans are outside its type list) and inert for check 7, which reads
 -- only whole-table 'truncated' rows. Classified anyway because the question is a fair one to ask of
 -- it: the flag describes an ACCOUNT's relationship to a person, not the person, and it travels with
@@ -77,7 +77,7 @@ document	person_carer2_name	yes	REVIEW	REVIEW	anonymised	third-party name
 document	inet_ip	yes	REVIEW	REVIEW	anonymised	IP is personal data; mapped into TEST-NET-1
 document	comment	yes	REVIEW	REVIEW	anonymised	staff free text about the guest
 document	request	yes	REVIEW	REVIEW	anonymised	guest free text
-document	special_needs	yes	REVIEW	REVIEW	anonymised	health/accessibility free text (special category)
+document	special_needs	yes	yes	REVIEW	anonymised	health/accessibility free text (special category); special_category = yes: the reason already says health/accessibility
 document	person_city_name	REVIEW	REVIEW	REVIEW	kept	city-level bucket
 document	person_city_timezone	REVIEW	REVIEW	REVIEW	kept	city-level
 document	person_admin1_name	REVIEW	REVIEW	REVIEW	kept	region-level
@@ -88,7 +88,7 @@ document	person_country_name	REVIEW	REVIEW	REVIEW	kept	country-level
 document	person_country_code	REVIEW	REVIEW	REVIEW	kept	country-level
 document	person_nationality	REVIEW	REVIEW	REVIEW	kept	country-sized bucket (DPO sign-off)
 document	person_lang	REVIEW	REVIEW	REVIEW	kept	language code
-document	person_organization_name	REVIEW	REVIEW	REVIEW	kept	centre name
+document	person_organization_name	REVIEW	REVIEW	REVIEW	kept	centre name; David's review 2026-12-06: personal = yes proposed, as person.organization_name; left REVIEW pending the DPO
 document	dates	no	no	no	not-pii	booking date ranges
 document	accounting_date	no	no	no	not-pii	accounting period
 document	payer_id	REVIEW	REVIEW	REVIEW	kept	V0109: FK to the person paying for this booking (education programmes). An id, no content - the person row it names is anonymised in place; rewriting the link would falsify who pays for whom. INTEGER, so the type-based tripwire in 95-verify check 3 cannot see it - this row is a hand-written review record, like volunteering_application.age
@@ -139,9 +139,9 @@ volunteering_application	phone	yes	REVIEW	REVIEW	anonymised	direct identifier
 volunteering_application	date_of_birth	yes	REVIEW	REVIEW	anonymised	collapsed to month+14
 volunteering_application	photo	yes	REVIEW	REVIEW	anonymised	photo of the person, nulled
 volunteering_application	occupation	yes	REVIEW	REVIEW	anonymised	free text
-volunteering_application	health_info	yes	REVIEW	REVIEW	anonymised	Art. 9 health data
-volunteering_application	criminal_convictions	yes	REVIEW	REVIEW	anonymised	Art. 10 criminal-offence data
-volunteering_application	fitness_level	yes	REVIEW	REVIEW	anonymised	free text carrying the health question since 2026-08-16 (Art. 9)
+volunteering_application	health_info	yes	yes	REVIEW	anonymised	Art. 9 health data; special_category = yes: Art. 9 health data, by its own reason
+volunteering_application	criminal_convictions	yes	art10	REVIEW	anonymised	Art. 10 criminal-offence data; special_category = art10: criminal-offence data (Art. 10), which the yes/no of Art. 9 could not express
+volunteering_application	fitness_level	yes	yes	REVIEW	anonymised	free text carrying the health question since 2026-08-16 (Art. 9); special_category = yes: carries the health question, by its own reason
 volunteering_application	immigration_status_other	yes	REVIEW	REVIEW	anonymised	immigration free text
 volunteering_application	share_code	yes	REVIEW	REVIEW	anonymised	UK Home Office share code = credential
 volunteering_application	visa_notes	yes	REVIEW	REVIEW	anonymised	immigration free text
@@ -221,7 +221,7 @@ volunteering_area	name	no	no	no	not-pii	area name
 volunteering_area	slug	no	no	no	not-pii	area slug
 volunteering_area	icon	no	no	no	not-pii	ui
 volunteering_area	color	no	no	no	not-pii	ui
-volunteering_special_needs	reason	yes	REVIEW	REVIEW	anonymised	often health-related free text
+volunteering_special_needs	reason	yes	yes	REVIEW	anonymised	often health-related free text; special_category = yes: health-related free text, by its own reason
 volunteering_special_needs	priority	no	no	no	not-pii	enum
 volunteering_special_needs	start_date	no	no	no	not-pii	planning dates
 volunteering_special_needs	end_date	no	no	no	not-pii	planning dates
@@ -298,13 +298,13 @@ resource_configuration	unavailable	no	no	no	not-pii	room not bookable flag (V015
 money_flow_priority	username	yes	REVIEW	REVIEW	anonymised	staff login when email-shaped
 -- ===== secrets =======================================================
 smtp_account	username	yes	REVIEW	REVIEW	anonymised	live SMTP credential, nulled
-smtp_account	password	yes	REVIEW	yes	anonymised	live SMTP credential (plaintext!), nulled
+smtp_account	password	no	REVIEW	yes	anonymised	live SMTP credential (plaintext!), nulled; organisational credential, not about a person (David's review 2026-12-06)
 smtp_account	host	yes	REVIEW	REVIEW	anonymised	pointed at smtp.kbs-staging.invalid
 smtp_account	email	yes	REVIEW	REVIEW	anonymised	sender address, replaced
 domain	ftp_username	yes	REVIEW	REVIEW	anonymised	credential, nulled
 domain	ftp_password	yes	REVIEW	REVIEW	anonymised	credential, nulled
 domain	db_username	yes	REVIEW	REVIEW	anonymised	credential, nulled
-domain	db_password	yes	REVIEW	REVIEW	anonymised	credential, nulled
+domain	db_password	no	REVIEW	REVIEW	anonymised	credential, nulled; organisational credential, not about a person (David's review 2026-12-06)
 domain	host	no	no	no	not-pii	infrastructure hostname
 domain	ga_account	REVIEW	REVIEW	REVIEW	kept	analytics id of a centre site
 gateway_parameter	value	REVIEW	REVIEW	yes	kept	non-secret gateway config incl. organisational account addresses (reviewed), and test-only (sandbox) credentials so staging payments work; live-only rows are deleted by 20, and shared live+test rows - production credentials - have every secret or credential-shaped value overwritten (anon.is_gateway_credential) before being made test-only
@@ -316,10 +316,10 @@ organization	phone	yes	REVIEW	REVIEW	anonymised	centre contact
 organization	street	yes	REVIEW	REVIEW	anonymised	centre address (small centres run from private homes)
 organization	post_code	yes	REVIEW	REVIEW	anonymised	centre address
 organization	support_email	yes	REVIEW	REVIEW	anonymised	centre contact (V0031 column, guarded)
-organization	bunny_api_key	yes	REVIEW	yes	anonymised	third-party API key, nulled
+organization	bunny_api_key	no	REVIEW	yes	anonymised	third-party API key, nulled; organisational credential, not about a person (David's review 2026-12-06)
 organization	bunny_api_key_set	no	no	no	not-pii	V0111 generated column: whether the key above is set, never the key
 organization	meta_pixel_id	yes	REVIEW	REVIEW	anonymised	tracking id, nulled
-organization	ga_tracking_id	yes	REVIEW	REVIEW	anonymised	tracking id, nulled
+organization	ga_tracking_id	no	REVIEW	REVIEW	anonymised	tracking id, nulled; an organisation's analytics id, not about a person (David's review 2026-12-06)
 organization	name	no	no	no	not-pii	centre name
 organization	domain_name	no	no	no	not-pii	centre domain
 organization	city_name	REVIEW	REVIEW	REVIEW	kept	centre city
@@ -353,20 +353,20 @@ label	*	REVIEW	REVIEW	REVIEW	kept	i18n labels; footers may embed centre contact 
 bracket_pattern	*	REVIEW	REVIEW	REVIEW	kept	mail-merge machinery, templates only
 cart_message	*	REVIEW	REVIEW	REVIEW	kept	booking-page templates
 cart_message_condition	*	no	no	no	not-pii	conditions
-teacher	*	REVIEW	REVIEW	REVIEW	kept	published content on public event pages
+teacher	*	yes	REVIEW	REVIEW	kept	published content on public event pages; personal = yes: a teacher's name and person_id (David's review 2026-12-06)
 buddha	*	REVIEW	REVIEW	REVIEW	kept	published content
 image	*	REVIEW	REVIEW	REVIEW	kept	published content urls (teacher/org/event imagery)
 news	*	REVIEW	REVIEW	REVIEW	kept	published content
 sys_sync	*	REVIEW	REVIEW	REVIEW	kept	KBS2 sync system account name; not a personal login (review if that changes)
 db_migration	*	no	no	no	not-pii	migration engine bookkeeping
 data_protection_grant_seen	*	no	no	no	not-pii	ids only (access row, person, organization, event, event type) and when the server first alerted on the DataProtection grant (V0172)
-event_erasure_run	*	REVIEW	REVIEW	REVIEW	kept	erasure audit (V0146): per-step counts and event facts (id, name, organisation, dates), the database name and host address, timestamps, a failed run's database error text, and the staff person id who ran it - no guest data; V0168 adds the stage, kind, departure cutoff, months used and manual/auto flag; kept as the record of what was removed
-retention_policy	*	REVIEW	REVIEW	REVIEW	kept	retention periods set by the Data Protection Officer (V0168), append-only: stage, scope, organisation/event ids, months, the staff person ids who set and superseded each row, timestamps, and reason = free text the DPO types about the policy, never about a guest; kept as the record of the DPO's decisions
+event_erasure_run	*	yes	REVIEW	REVIEW	kept	erasure audit (V0146): per-step counts and event facts (id, name, organisation, dates), the database name and host address, timestamps, a failed run's database error text, and the staff person id who ran it - no guest data; V0168 adds the stage, kind, departure cutoff, months used and manual/auto flag; kept as the record of what was removed; personal = yes: requested_by_person_id names who asked (David's review 2026-12-06)
+retention_policy	*	yes	REVIEW	REVIEW	kept	retention periods set by the Data Protection Officer (V0168), append-only: stage, scope, organisation/event ids, months, the staff person ids who set and superseded each row, timestamps, and reason = free text the DPO types about the policy, never about a guest; kept as the record of the DPO's decisions; personal = yes: set_by_person_id / superseded_by_person_id (David's review 2026-12-06)
 -- erasure_request: DROPPED by V0174 (2026-11-19). The row stays until production has V0174: the refresh's precheck
 -- (12) refuses a production column with no row, and ignores a row for a table that does not exist. Delete it then.
-erasure_request	*	REVIEW	REVIEW	REVIEW	kept	register of GDPR erasure requests (V0165), the Data Protection Officer's: dates received, on hold until, checked, created, closed; status / verified_by / subject_kind codes; subject_id (a person id, or the booking a booker was reached through), run_id (person_erasure_run), staff person ids; outside = one boolean per processor ticked off. No name, address, phone or free text. While a request is open, subject_id ties a live person to the fact that they asked to be erased - kept as the record of the request, as person_erasure_run is
-person_erasure_run	*	REVIEW	REVIEW	REVIEW	kept	customer anonymisation audit (V0153; V0163 adds runs started from a booking made without an account: document_id = that booking, person_id = minus it): the person id acted on, per-step counts, a succeeded preview's ticked booking and member ids, until the first run more than 30 minutes later (emptied too once anybody they concern is anonymised), the database name, timestamps, a refused or failed customer run's error text (ids, refs and counts only; emptied once the person or anybody it names is anonymised; a booker run's refusal keeps its key only), and the staff person id who ran it - no name, address or free text, never who a preview listed; V0175 adds what a run covered and what other organisations kept: organisation ids and counts, never the kept bookings' ids; kept as the record of the erasure
-person_erasure_approval	*	REVIEW	REVIEW	REVIEW	kept	approvals to erase a person everywhere (V0176): per proposal (a person_erasure_run id) and organisation, a state code (pending/approved/declined/withdrawn), the staff person ids who asked and decided, and the dates asked, decided and expiring. No name, address or free text (a decline carries no reason); the subject is known only through the run. Not personal data but for the staff ids, which are the record of who agreed to an erasure - kept, as person_erasure_run.requested_by_person_id is
+erasure_request	*	yes	REVIEW	REVIEW	kept	register of GDPR erasure requests (V0165), the Data Protection Officer's: dates received, on hold until, checked, created, closed; status / verified_by / subject_kind codes; subject_id (a person id, or the booking a booker was reached through), run_id (person_erasure_run), staff person ids; outside = one boolean per processor ticked off. No name, address, phone or free text. While a request is open, subject_id ties a live person to the fact that they asked to be erased - kept as the record of the request, as person_erasure_run is; personal = yes: a register of data subjects -- subject_id is a person id (V0165) (David's review 2026-12-06)
+person_erasure_run	*	yes	REVIEW	REVIEW	kept	customer anonymisation audit (V0153; V0163 adds runs started from a booking made without an account: document_id = that booking, person_id = minus it): the person id acted on, per-step counts, a succeeded preview's ticked booking and member ids, until the first run more than 30 minutes later (emptied too once anybody they concern is anonymised), the database name, timestamps, a refused or failed customer run's error text (ids, refs and counts only; emptied once the person or anybody it names is anonymised; a booker run's refusal keeps its key only), and the staff person id who ran it - no name, address or free text, never who a preview listed; V0175 adds what a run covered and what other organisations kept: organisation ids and counts, never the kept bookings' ids; kept as the record of the erasure; personal = yes: person_id is the person erased (David's review 2026-12-06)
+person_erasure_approval	*	yes	REVIEW	REVIEW	kept	approvals to erase a person everywhere (V0176): per proposal (a person_erasure_run id) and organisation, a state code (pending/approved/declined/withdrawn), the staff person ids who asked and decided, and the dates asked, decided and expiring. No name, address or free text (a decline carries no reason); the subject is known only through the run. Not personal data but for the staff ids, which are the record of who agreed to an erasure - kept, as person_erasure_run.requested_by_person_id is; personal = yes: asked_by / decided_by_person_id (David's review 2026-12-06)
 -- ===== reference / config tables (whole-table not-pii) ===============
 accounting_account	*	no	no	no	not-pii	reference
 accounting_account_type	*	no	no	no	not-pii	reference
@@ -484,3 +484,415 @@ vat	*	no	no	no	not-pii	reference
 video	*	no	no	no	not-pii	published content
 visibility	*	no	no	no	not-pii	reference
 warehouse	*	no	no	no	not-pii	inventory
+#
+# ===== columns the anonymiser's manifest never carried (anonymise = unlisted) =====================
+# Seeded from scripts/kbs-database-structure.sql on 2026-12-06, after David's review found 402 of
+# 2,336 columns with no row: check 3 only ever required text/date/inet/jsonb, so integer, boolean,
+# timestamp and float columns were never classified -- person.male and person.ordained among them.
+# Not emitted into anon.manifest (the anonymiser leaves them as they are, exactly as before). Axes
+# filled only where mechanical, and the reason says which rule: personal = yes for a column of
+# person, a foreign key to person, a *_person_id / carer*_id, or a document.person_* booking-time
+# copy; secret = no where the TYPE cannot hold a credential; special_category = yes for
+# person.ordained only. Everything else is REVIEW -- see the review sheet, section D.
+account_settings	account_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+cart	forward_to_cart_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+cart	id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+cart	magic_link_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+chat_message	conversation_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+chat_message	created_at	REVIEW	REVIEW	REVIEW	unlisted	seeded from the schema 2026-12-06 (timestamp)
+chat_message	edited_at	REVIEW	REVIEW	REVIEW	unlisted	seeded from the schema 2026-12-06 (timestamp)
+chat_message	id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+chat_message	person_id	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); foreign key to person: identifies the person this row is about or was done by; integer: cannot hold a credential
+chat_message	reply_to_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+chat_message_reaction	created_at	REVIEW	REVIEW	REVIEW	unlisted	seeded from the schema 2026-12-06 (timestamp)
+chat_message_reaction	id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+chat_message_reaction	message_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+chat_message_reaction	person_id	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); foreign key to person: identifies the person this row is about or was done by; integer: cannot hold a credential
+chat_presence	event_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+chat_presence	id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+chat_presence	last_seen_at	REVIEW	REVIEW	REVIEW	unlisted	seeded from the schema 2026-12-06 (timestamp)
+chat_presence	person_id	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); foreign key to person: identifies the person this row is about or was done by; integer: cannot hold a credential
+conversation	assignee_id	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); foreign key to person: identifies the person this row is about or was done by; integer: cannot hold a credential
+conversation	closed_at	REVIEW	REVIEW	REVIEW	unlisted	seeded from the schema 2026-12-06 (timestamp)
+conversation	created_at	REVIEW	REVIEW	REVIEW	unlisted	seeded from the schema 2026-12-06 (timestamp)
+conversation	dev_issue_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+conversation	document_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+conversation	event_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+conversation	id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+conversation	issue_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+conversation	needs_fix	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+conversation	organization_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+conversation	scheduled_item_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+conversation	viewer_person_id	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); foreign key to person: identifies the person this row is about or was done by; integer: cannot hold a credential
+dev_issue	created_at	REVIEW	REVIEW	REVIEW	unlisted	seeded from the schema 2026-12-06 (timestamp)
+dev_issue	github_issue	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+dev_issue	id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+dev_issue	resolved_at	REVIEW	REVIEW	REVIEW	unlisted	seeded from the schema 2026-12-06 (timestamp)
+document	abandoned	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+document	absent	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+document	activity_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+document	arrived	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+document	cancellation_date	REVIEW	REVIEW	REVIEW	unlisted	seeded from the schema 2026-12-06 (timestamp)
+document	cancelled	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+document	cart_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+document	changed	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+document	checked_out	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+document	confirmed	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+document	creation_date	REVIEW	REVIEW	REVIEW	unlisted	seeded from the schema 2026-12-06 (timestamp)
+document	early_bird	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+document	event_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+document	expenditure	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+document	flagged	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+document	force_live_payment	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+document	group_document_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+document	id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+document	in_person	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+document	inet	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+document	inet_geo_latitude	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (double); double: cannot hold a credential
+document	inet_geo_longitude	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (double); double: cannot hold a credential
+document	multiple_booking_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+document	not_multiple_booking_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+document	organization_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+document	paper	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+document	pass_ready	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+document	pass_to_make	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+document	person_admin1_geonameid	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); booking-time copy of the booker's details; integer: cannot hold a credential
+document	person_admin2_geonameid	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); booking-time copy of the booker's details; integer: cannot hold a credential
+document	person_age	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (smallint); booking-time copy of the booker's details; smallint: cannot hold a credential
+document	person_branch_id	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); booking-time copy of the booker's details; integer: cannot hold a credential
+document	person_carer1_document_id	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); booking-time copy of the booker's details; integer: cannot hold a credential
+document	person_carer1_id	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); foreign key to person: identifies the person this row is about or was done by; integer: cannot hold a credential
+document	person_carer2_document_id	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); booking-time copy of the booker's details; integer: cannot hold a credential
+document	person_carer2_id	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); foreign key to person: identifies the person this row is about or was done by; integer: cannot hold a credential
+document	person_city_geonameid	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); booking-time copy of the booker's details; integer: cannot hold a credential
+document	person_city_latitude	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (double); booking-time copy of the booker's details; double: cannot hold a credential
+document	person_city_longitude	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (double); booking-time copy of the booker's details; double: cannot hold a credential
+document	person_country_geonameid	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); booking-time copy of the booker's details; integer: cannot hold a credential
+document	person_country_id	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); booking-time copy of the booker's details; integer: cannot hold a credential
+document	person_discovery	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); booking-time copy of the booker's details; boolean: cannot hold a credential
+document	person_discovery_reduced	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); booking-time copy of the booker's details; boolean: cannot hold a credential
+document	person_facility_fee	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); booking-time copy of the booker's details; boolean: cannot hold a credential
+document	person_guest	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); booking-time copy of the booker's details; boolean: cannot hold a credential
+document	person_id	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); foreign key to person: identifies the person this row is about or was done by; integer: cannot hold a credential
+document	person_known	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); booking-time copy of the booker's details; boolean: cannot hold a credential
+document	person_language_id	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); booking-time copy of the booker's details; integer: cannot hold a credential
+document	person_latitude	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (double); booking-time copy of the booker's details; double: cannot hold a credential
+document	person_longitude	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (double); booking-time copy of the booker's details; double: cannot hold a credential
+document	person_male	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); booking-time copy of the booker's details; boolean: cannot hold a credential
+document	person_ordained	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); booking-time copy of the booker's details; boolean: cannot hold a credential
+document	person_organization_id	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); booking-time copy of the booker's details; integer: cannot hold a credential
+document	person_photo_received	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); booking-time copy of the booker's details; boolean: cannot hold a credential
+document	person_resident	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); booking-time copy of the booker's details; boolean: cannot hold a credential
+document	person_resident2	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); booking-time copy of the booker's details; boolean: cannot hold a credential
+document	person_third_party_id	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); booking-time copy of the booker's details; integer: cannot hold a credential
+document	person_unemployed	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); booking-time copy of the booker's details; boolean: cannot hold a credential
+document	person_unknown	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); booking-time copy of the booker's details; boolean: cannot hold a credential
+document	person_verified	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); booking-time copy of the booker's details; boolean: cannot hold a credential
+document	person_working_visit	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); booking-time copy of the booker's details; boolean: cannot hold a credential
+document	price_deposit	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+document	price_min_deposit	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+document	price_net	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+document	price_non_refundable	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+document	read	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+document	ref	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+document	third_party_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+document	trigger_cancel_other_multiple_bookings	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+document	trigger_check_multiple_booking	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+document	trigger_defer_compute_dates	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+document	trigger_defer_compute_deposit	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+document	trigger_defer_compute_lines_deposit	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+document	trigger_defer_compute_prices	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+document	trigger_merge_from_other_multiple_bookings	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+document	trigger_send_letter_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+document	trigger_send_system_letter_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+document	trigger_transfer_from_other_multiple_bookings	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+document	will_pay	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+document_line	abandoned	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+document_line	allocate	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+document_line	arrival_site_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+document_line	backend_released	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+document_line	breakfast_included	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+document_line	budget_line_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+document_line	cancelled	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+document_line	cleaned	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+document_line	confirmation_received	REVIEW	REVIEW	REVIEW	unlisted	seeded from the schema 2026-12-06 (timestamp)
+document_line	creation_date	REVIEW	REVIEW	REVIEW	unlisted	seeded from the schema 2026-12-06 (timestamp)
+document_line	document_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+document_line	driver_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+document_line	frontend_released	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+document_line	group_family_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+document_line	group_item_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+document_line	group_label_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+document_line	group_site_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+document_line	has_attendance_gap	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+document_line	id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+document_line	item_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+document_line	lock_allocation	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+document_line	option_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+document_line	pool_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+document_line	price	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+document_line	price_custom	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+document_line	price_deposit	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+document_line	price_discount	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (smallint); smallint: cannot hold a credential
+document_line	price_is_custom	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+document_line	price_min_deposit	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+document_line	price_net	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+document_line	price_non_refundable	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+document_line	price_novat	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+document_line	private	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+document_line	purchase_price	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+document_line	purchase_price_novat	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+document_line	purchase_rate_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+document_line	purchase_vat_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+document_line	quantity	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+document_line	rate_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+document_line	read	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+document_line	reserved	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+document_line	resource_configuration_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+document_line	resource_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+document_line	share_mate	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+document_line	share_mate_charged	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+document_line	share_mate_owner_document_line_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+document_line	share_mate_owner_person_id	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); names a person by id (no FK constraint, same meaning); integer: cannot hold a credential
+document_line	share_owner	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+document_line	share_owner_quantity	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+document_line	site_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+document_line	stock_transfer_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+document_line	system_allocated	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+document_line	timeline_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+document_line	trigger_defer_allocate	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+document_line	vat_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+domain	db_port	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+domain	ftp_port	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+domain	id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+domain	organization_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+frontend_account	admin	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+frontend_account	backoffice	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+frontend_account	corporation_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+frontend_account	developer	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+frontend_account	disabled	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+frontend_account	id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+frontend_account	pwdreset_expires	REVIEW	REVIEW	REVIEW	unlisted	seeded from the schema 2026-12-06 (timestamp)
+frontend_account	security	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+frontend_account	tester	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+frontend_account	translator	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+frontend_account	trigger_send_password	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+frontend_account	trigger_send_password_event_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+gateway_parameter	account_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+gateway_parameter	company_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+gateway_parameter	id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+gateway_parameter	live	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+gateway_parameter	secret	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+gateway_parameter	test	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+invitation	accepted	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+invitation	created_alias_person_id	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); foreign key to person: identifies the person this row is about or was done by; integer: cannot hold a credential
+invitation	creation_date	REVIEW	REVIEW	REVIEW	unlisted	seeded from the schema 2026-12-06 (timestamp)
+invitation	id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+invitation	invitee_id	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); foreign key to person: identifies the person this row is about or was done by; integer: cannot hold a credential
+invitation	inviter_id	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); foreign key to person: identifies the person this row is about or was done by; integer: cannot hold a credential
+invitation	inviter_payer	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+invitation	pending	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+invitation	usage_date	REVIEW	REVIEW	REVIEW	unlisted	seeded from the schema 2026-12-06 (timestamp)
+kdm_center	id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+kdm_center	kdm_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+kdm_center	lat	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (real); real: cannot hold a credential
+kdm_center	lng	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (real); real: cannot hold a credential
+kdm_center	mothercenter	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+list_item	document_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+list_item	id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+list_item	label_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+list_item	list_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+list_item	person_id	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); foreign key to person: identifies the person this row is about or was done by; integer: cannot hold a credential
+money_flow_priority	flow_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+money_flow_priority	id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+money_flow_priority	ord	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+money_transfer	accounting_export_date	REVIEW	REVIEW	REVIEW	unlisted	seeded from the schema 2026-12-06 (timestamp)
+money_transfer	amount	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+money_transfer	date	REVIEW	REVIEW	REVIEW	unlisted	seeded from the schema 2026-12-06 (timestamp)
+money_transfer	document_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+money_transfer	expected_amount	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+money_transfer	from_money_account_balance	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+money_transfer	from_money_account_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+money_transfer	gateway_company_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+money_transfer	id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+money_transfer	method_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+money_transfer	method_not_circled	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+money_transfer	parent_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+money_transfer	payment	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+money_transfer	pending	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+money_transfer	read	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+money_transfer	receipts_transfer	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+money_transfer	refund	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+money_transfer	spread	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+money_transfer	statement_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+money_transfer	successful	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+money_transfer	to_money_account_balance	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+money_transfer	to_money_account_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+money_transfer	transfer_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+money_transfer	trigger_defer_update_spread_money_transfer	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+money_transfer	verified	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+money_transfer	wireless	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+organization	closed	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+organization	country_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+organization	currency_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+organization	global_site_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+organization	id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+organization	in_person_terms_label_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+organization	include_teachings_in_accommodation_prices_by_default	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+organization	kdm_center_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+organization	language_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+organization	latitude	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (real); real: cannot hold a credential
+organization	longitude	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (real); real: cannot hold a credential
+organization	online_terms_label_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+organization	privacy_url_label_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+organization	registration_mail_account_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+organization	resident_event_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+organization	teachings_day_ticket_item_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+organization	type_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+person	account_person_id	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); an attribute of an identified person (a column of person); integer: cannot hold a credential
+person	branch_id	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); an attribute of an identified person (a column of person); integer: cannot hold a credential
+person	carer1_id	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); an attribute of an identified person (a column of person); integer: cannot hold a credential
+person	carer2_id	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); an attribute of an identified person (a column of person); integer: cannot hold a credential
+person	city_geonameid	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); an attribute of an identified person (a column of person); integer: cannot hold a credential
+person	city_latitude	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (double); an attribute of an identified person (a column of person); double: cannot hold a credential
+person	city_longitude	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (double); an attribute of an identified person (a column of person); double: cannot hold a credential
+person	country_geonameid	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); an attribute of an identified person (a column of person); integer: cannot hold a credential
+person	country_id	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); an attribute of an identified person (a column of person); integer: cannot hold a credential
+person	emailing_list	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); an attribute of an identified person (a column of person); boolean: cannot hold a credential
+person	frontend_account_id	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); an attribute of an identified person (a column of person); integer: cannot hold a credential
+person	id	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); an attribute of an identified person (a column of person); integer: cannot hold a credential
+person	language_id	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); an attribute of an identified person (a column of person); integer: cannot hold a credential
+person	latitude	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (double); an attribute of an identified person (a column of person); double: cannot hold a credential
+person	longitude	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (double); an attribute of an identified person (a column of person); double: cannot hold a credential
+person	male	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); an attribute of an identified person (a column of person); boolean: cannot hold a credential
+person	never_booked	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); an attribute of an identified person (a column of person); boolean: cannot hold a credential
+person	ordained	yes	yes	no	unlisted	seeded from the schema 2026-12-06 (boolean); an attribute of an identified person (a column of person); religious status - Art. 9; boolean: cannot hold a credential
+person	organization_id	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); an attribute of an identified person (a column of person); integer: cannot hold a credential
+person	owner	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); an attribute of an identified person (a column of person); boolean: cannot hold a credential
+person	removed	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); an attribute of an identified person (a column of person); boolean: cannot hold a credential
+person	resident	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); an attribute of an identified person (a column of person); boolean: cannot hold a credential
+person	resident_books_breakfast	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); an attribute of an identified person (a column of person); boolean: cannot hold a credential
+person	resident_books_dinner	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); an attribute of an identified person (a column of person); boolean: cannot hold a credential
+person	resident_books_lunch	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); an attribute of an identified person (a column of person); boolean: cannot hold a credential
+person	resident_room_id	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); an attribute of an identified person (a column of person); integer: cannot hold a credential
+person	resident_room_monthly_rent	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); an attribute of an identified person (a column of person); integer: cannot hold a credential
+person	sponsored	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); an attribute of an identified person (a column of person); boolean: cannot hold a credential
+person	third_party_id	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); an attribute of an identified person (a column of person); integer: cannot hold a credential
+person_account_move	changed_by_person_id	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); names a person by id (no FK constraint, same meaning); integer: cannot hold a credential
+person_account_move	from_account_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+person_account_move	id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+person_account_move	moved_at	REVIEW	REVIEW	REVIEW	unlisted	seeded from the schema 2026-12-06 (timestamp)
+person_account_move	person_id	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); names a person by id (no FK constraint, same meaning); integer: cannot hold a credential
+person_account_move	to_account_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+person_account_move	was_owner	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+person_account_move	was_removed	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+person_link_change	account_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+person_link_change	changed_at	REVIEW	REVIEW	REVIEW	unlisted	seeded from the schema 2026-12-06 (timestamp)
+person_link_change	changed_by_person_id	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); names a person by id (no FK constraint, same meaning); integer: cannot hold a credential
+person_link_change	id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+person_link_change	new_account_person_id	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); names a person by id (no FK constraint, same meaning); integer: cannot hold a credential
+person_link_change	old_account_person_id	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); names a person by id (no FK constraint, same meaning); integer: cannot hold a credential
+person_link_change	person_id	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); names a person by id (no FK constraint, same meaning); integer: cannot hold a credential
+push_subscription	created_at	REVIEW	REVIEW	REVIEW	unlisted	seeded from the schema 2026-12-06 (timestamp)
+push_subscription	id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+push_subscription	last_seen_at	REVIEW	REVIEW	REVIEW	unlisted	seeded from the schema 2026-12-06 (timestamp)
+push_subscription_recipient	created_at	REVIEW	REVIEW	REVIEW	unlisted	seeded from the schema 2026-12-06 (timestamp)
+push_subscription_recipient	document_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+push_subscription_recipient	event_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+push_subscription_recipient	id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+push_subscription_recipient	organization_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+push_subscription_recipient	person_id	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); foreign key to person: identifies the person this row is about or was done by; integer: cannot hold a credential
+push_subscription_recipient	subscription_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+push_subscription_recipient	unsubscribed_at	REVIEW	REVIEW	REVIEW	unlisted	seeded from the schema 2026-12-06 (timestamp)
+resource_configuration	allows_female	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+resource_configuration	allows_guest	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+resource_configuration	allows_lay	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+resource_configuration	allows_male	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+resource_configuration	allows_ordained	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+resource_configuration	allows_resident	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+resource_configuration	allows_resident_family	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+resource_configuration	allows_special_guest	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+resource_configuration	allows_volunteer	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+resource_configuration	event_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+resource_configuration	id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+resource_configuration	item_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+resource_configuration	max	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+resource_configuration	max_paper	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+resource_configuration	max_reserved	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+resource_configuration	online	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+resource_configuration	pool_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+resource_configuration	resource_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+room_cleaning	id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+room_cleaning	last_departure	REVIEW	REVIEW	REVIEW	unlisted	seeded from the schema 2026-12-06 (timestamp)
+room_cleaning	last_passage	REVIEW	REVIEW	REVIEW	unlisted	seeded from the schema 2026-12-06 (timestamp)
+room_cleaning	next_arrival	REVIEW	REVIEW	REVIEW	unlisted	seeded from the schema 2026-12-06 (timestamp)
+room_cleaning	status	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+smtp_account	id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+smtp_account	organization_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+smtp_account	port	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+smtp_account	quota_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+smtp_account	ssl	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+volunteering_application	arrival_reminder_sent_at	REVIEW	REVIEW	REVIEW	unlisted	seeded from the schema 2026-12-06 (timestamp)
+volunteering_application	arrival_token_expires_at	REVIEW	REVIEW	REVIEW	unlisted	seeded from the schema 2026-12-06 (timestamp)
+volunteering_application	arrival_token_used_at	REVIEW	REVIEW	REVIEW	unlisted	seeded from the schema 2026-12-06 (timestamp)
+volunteering_application	community_life_accepted	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+volunteering_application	country_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+volunteering_application	created_at	REVIEW	REVIEW	REVIEW	unlisted	seeded from the schema 2026-12-06 (timestamp)
+volunteering_application	dates_confirmed	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+volunteering_application	document_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+volunteering_application	emergency_data_consent	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+volunteering_application	english_level	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+volunteering_application	has_criminal_convictions	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+volunteering_application	has_medical_insurance	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+volunteering_application	id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+volunteering_application	kbs_diet_item_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+volunteering_application	organization_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+volunteering_application	person_id	yes	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); foreign key to person: identifies the person this row is about or was done by; integer: cannot hold a credential
+volunteering_application	previous_nkt_volunteering	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+volunteering_application	prior_volunteer_days	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+volunteering_application	prior_volunteered_elsewhere	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+volunteering_application	privacy_notice_accepted	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+volunteering_application	referee_data_consent	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+volunteering_application	removed	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+volunteering_application	resource_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+volunteering_application	room_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+volunteering_application	spring_festival_attending	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+volunteering_application	summer_festival_attending	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+volunteering_application	terms_accepted	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+volunteering_application	uk_passport_holder	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+volunteering_application	updated_at	REVIEW	REVIEW	REVIEW	unlisted	seeded from the schema 2026-12-06 (timestamp)
+volunteering_application	volunteer_30day_confirmed	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+volunteering_application	work_on_arrival_day	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+volunteering_application	work_on_departure_day	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+volunteering_area	active	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+volunteering_area	baseline_weekday	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+volunteering_area	baseline_weekend	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+volunteering_area	created_at	REVIEW	REVIEW	REVIEW	unlisted	seeded from the schema 2026-12-06 (timestamp)
+volunteering_area	id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+volunteering_area	organization_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+volunteering_area	updated_at	REVIEW	REVIEW	REVIEW	unlisted	seeded from the schema 2026-12-06 (timestamp)
+volunteering_area	work_days_per_week	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (smallint); smallint: cannot hold a credential
+volunteering_area	workaway_eligible	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+volunteering_area	worldpackers_eligible	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+volunteering_communication	application_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+volunteering_communication	created_at	REVIEW	REVIEW	REVIEW	unlisted	seeded from the schema 2026-12-06 (timestamp)
+volunteering_communication	id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+volunteering_communication	organization_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+volunteering_communication	removed	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+volunteering_date_proposal	application_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+volunteering_date_proposal	created_at	REVIEW	REVIEW	REVIEW	unlisted	seeded from the schema 2026-12-06 (timestamp)
+volunteering_date_proposal	id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+volunteering_date_proposal	parent_proposal_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+volunteering_date_proposal	updated_at	REVIEW	REVIEW	REVIEW	unlisted	seeded from the schema 2026-12-06 (timestamp)
+volunteering_date_proposal	version	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+volunteering_special_needs	area_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+volunteering_special_needs	created_at	REVIEW	REVIEW	REVIEW	unlisted	seeded from the schema 2026-12-06 (timestamp)
+volunteering_special_needs	extra_count	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+volunteering_special_needs	id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+volunteering_special_needs	organization_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+volunteering_special_needs	removed	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (boolean); boolean: cannot hold a credential
+volunteering_timeline	application_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+volunteering_timeline	created_at	REVIEW	REVIEW	REVIEW	unlisted	seeded from the schema 2026-12-06 (timestamp)
+volunteering_timeline	date	REVIEW	REVIEW	REVIEW	unlisted	seeded from the schema 2026-12-06 (timestamp)
+volunteering_timeline	id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
+volunteering_timeline	organization_id	REVIEW	REVIEW	no	unlisted	seeded from the schema 2026-12-06 (integer); integer: cannot hold a credential
