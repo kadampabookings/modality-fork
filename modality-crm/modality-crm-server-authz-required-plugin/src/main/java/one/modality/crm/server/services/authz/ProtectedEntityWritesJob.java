@@ -430,10 +430,14 @@ public final class ProtectedEntityWritesJob implements ApplicationJob {
         // And fourth the BACK-OFFICE tier rule: an effectively-back-office caller may read `public`, `g`,
         // `fo` and `bo`; a platform super administrator (unrestricted in the scope cache) adds `super`; no
         // client reads `server` or `none`. The remainder the first three leave, so still disjoint by caller.
+        //
+        // And fifth, NOT disjoint by caller: outside the back office, a read touching a volunteer table must be
+        // rooted there and bind its link token (the declaration's `bounded = token`, enforced). Last, so the
+        // tier arms' reasons win where both refuse.
         ProtectedEntityReadRegistry.registerReadPolicy(new ReadPolicyChain(
             new ProtectedEntityReadRegistry.ReadPolicy[] {
                 new NoPrincipalReadPolicy(), new GuestTierReadPolicy(), new FrontOfficeTierReadPolicy(),
-                new BackofficeTierReadPolicy() },
+                new BackofficeTierReadPolicy(), new TokenBoundReadPolicy() },
             new ReadPolicyChain.Observer[0]));
         // The data-scope half of the read plan, and the first rule of its kind: who may read a stored
         // conversation. Registered unconditionally, and inert until ChatReadScope.ENFORCING — with it false
@@ -565,6 +569,9 @@ public final class ProtectedEntityWritesJob implements ApplicationJob {
                     + " class (" + nBack + " of " + nTotal + "), a platform super admin adds `super` (" + nSuper
                     + "); `server`/`none` no client; `reviewed` governed elsewhere"
                     + (BackofficeTierReadPolicy.ENFORCING ? " — ENFORCING" : " — observing only, nothing is refused yet"));
+        Console.log("🛡 Client read rules — outside the back office, " + TokenBoundReadPolicy.TOKEN_FIELD_BY_ROOT.keySet()
+                    + " are read only rooted there and bound to their link token"
+                    + (TokenBoundReadPolicy.ENFORCING ? " — ENFORCING" : " — observing only, nothing is refused yet"));
     }
 
     /**
