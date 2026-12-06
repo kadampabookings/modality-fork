@@ -1,13 +1,7 @@
 package one.modality.base.client.activity;
 
-import dev.webfx.platform.ast.AST;
-import dev.webfx.platform.ast.AstObject;
-import dev.webfx.platform.ast.ReadOnlyAstObject;
-import dev.webfx.platform.console.Console;
 import dev.webfx.platform.util.function.Factory;
-import dev.webfx.stack.db.query.QueryService;
 import dev.webfx.stack.orm.domainmodel.activity.domainpresentationlogic.impl.DomainPresentationLogicActivityImpl;
-import dev.webfx.stack.orm.entity.DqlQueries;
 
 /**
  * @author Bruno Salmon
@@ -22,12 +16,15 @@ public abstract class ModalityDomainPresentationLogicActivityBase<PM>
     @Override
     protected void updateModelFromContextParameters() {
         super.updateModelFromContextParameters();
+        /* Commented as ActivityState class has been removed from domain model
         Object activityStateId = getParameter("activityStateId");
         if (activityStateId != null)
             loadActivityState(activityStateId);
+         */
     }
 
-    private void loadActivityState(Object activityStateId) {
+    /* Commented as ActivityState class has been removed from domain model
+     private void loadActivityState(Object activityStateId) {
         // Loading the parameters from the requested activity state
         QueryService.executeQuery(DqlQueries.newQueryArgument(getDataSourceId(),
                 "select parameters from ActivityState where id=$1", activityStateId))
@@ -42,5 +39,6 @@ public abstract class ModalityDomainPresentationLogicActivityBase<PM>
                 updatePresentationModelFromContextParameters(getPresentationModel());
             });
     }
+    */
 
 }

@@ -110,7 +110,6 @@
   "Buddha": {
     "id": 89,
     "hyt": "boolean",
-    "image": "Image",
     "label": "Label",
     "name": "string",
     "whoLabel": "Label"
@@ -253,7 +252,6 @@
     "abandoned": "boolean",
     "absent": "boolean",
     "accountingDate": "Temporal.PlainDate",
-    "activity": "Activity",
     "arrived": "boolean",
     "attendedEvents": {
       "expr": "interpret_brackets('[attendedEvents]',id,'en')"
@@ -733,13 +731,6 @@
     "timeline": "Timeline",
     "triggerDeferAllocate": "boolean"
   },
-  "Driver": {
-    "id": 159,
-    "isActive": "boolean",
-    "isManager": "boolean",
-    "person": "Person",
-    "wantsShuttleNotice": "boolean"
-  },
   "Error": {
     "id": 132,
     "created": "Temporal.Instant",
@@ -758,7 +749,6 @@
     "audioRecordingsDayTicket": "boolean",
     "bookingClosed": "boolean",
     "bookingClosingDate": "Temporal.PlainDate",
-    "bookingFormLayout": "BookingFormLayout",
     "bookingFormUrl": {
       "expr": "frontendUrl + (kbs3 ? 'book-event/' + id : frontendIsAngular ? 'en/event/' + id + '/fees' : '?eventid=' + id)"
     },
@@ -800,7 +790,6 @@
     "icon": {
       "expr": "image('images/16/event/' + (!active ? 'event-black.png' : bookingClosed ? 'event-red.png' : live ? 'liveEvent.png' : 'event.png'))"
     },
-    "image": "Image",
     "inPersonAllowed": "boolean",
     "inPersonTermsLabel": "Label",
     "kbs3": "boolean",
@@ -1041,16 +1030,6 @@
     "userPerson": "Person",
     "username": "string"
   },
-  "Image": {
-    "id": 88,
-    "frontendStyle": "string",
-    "medium_frontendStyle": "string",
-    "medium_url": "string",
-    "name": "string",
-    "small_frontendStyle": "string",
-    "small_url": "string",
-    "url": "string"
-  },
   "Invitation": {
     "id": 138,
     "accepted": "boolean",
@@ -1100,7 +1079,6 @@
   },
   "ItemFamily": {
     "id": 36,
-    "account": "AccountingAccount",
     "code": "string",
     "icon": {
       "expr": "image('images/16/itemFamilies/' + (code != null ? code : 'generic') + '.png')"
@@ -1109,7 +1087,6 @@
     "name": "string",
     "ord": "integer",
     "perResourceLabel": "Label",
-    "sector": "Sector",
     "summaryHidden": "boolean"
   },
   "ItemFamilyPolicy": {
@@ -1863,7 +1840,6 @@
     "offDate": "Temporal.PlainDate",
     "onDate": "Temporal.PlainDate",
     "organization": "Organization",
-    "package": "Package",
     "perDay": "boolean",
     "perPerson": "boolean",
     "price": "Price",
@@ -2055,7 +2031,6 @@
     "id": 90,
     "hasPodcasts": "boolean",
     "hasVideos": "boolean",
-    "image": "Image",
     "label": "Label",
     "name": "string",
     "organization": "Organization",

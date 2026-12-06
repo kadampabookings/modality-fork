@@ -422,6 +422,10 @@ final class ChatReadScope implements ClientReadScope.Provider, ClientScopeToken.
     static void register() {
         ClientReadScope.registerProvider(INSTANCE);
         ClientScopeToken.registerResolver(INSTANCE);
+        // The read-tier seam (dormant: TierReadScope.ENFORCING is false). Wired here beside the scope provider
+        // because it rides on the same token this resolver mints, and because registration must happen once at
+        // boot before the first client read. See TierReadScope for why it is a backstop, not a replacement.
+        TierReadScope.register();
     }
 
     /**

@@ -34,7 +34,6 @@ one.modality.base.shared.entities.impl.FrontendAccountImpl$ProvidedFactory
 one.modality.base.shared.entities.impl.GatewayCompanyImpl$ProvidedFactory
 one.modality.base.shared.entities.impl.GatewayParameterImpl$ProvidedFactory
 one.modality.base.shared.entities.impl.HistoryImpl$ProvidedFactory
-one.modality.base.shared.entities.impl.ImageImpl$ProvidedFactory
 one.modality.base.shared.entities.impl.InvitationImpl$ProvidedFactory
 one.modality.base.shared.entities.impl.IssueImpl$ProvidedFactory
 one.modality.base.shared.entities.impl.ItemImpl$ProvidedFactory

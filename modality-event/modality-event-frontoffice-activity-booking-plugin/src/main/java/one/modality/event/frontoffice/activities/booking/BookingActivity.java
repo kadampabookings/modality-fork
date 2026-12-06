@@ -142,7 +142,7 @@ final class BookingActivity extends ViewDomainActivityBase implements ButtonFact
     }
 
     protected void startLogic() {
-        String commonDqlStart = "{class: 'Event', alias: 'e', fields:'name, label.<loadAll>, kbs3, live, openingDate, startDate, endDate, organization, organization.country, venue.(name, label.<loadAll>, country), host, frontend, image.url, shortDescriptionLabel.<loadAll>";
+        String commonDqlStart = "{class: 'Event', alias: 'e', fields:'name, label.<loadAll>, kbs3, live, openingDate, startDate, endDate, organization, organization.country, venue.(name, label.<loadAll>, country), host, frontend, shortDescriptionLabel.<loadAll>";
 
         // Loading international Festivals
         ReactiveObjectsMapper.<Event, Node>createPushReactiveChain(this)

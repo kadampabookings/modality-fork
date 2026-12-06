@@ -93,7 +93,7 @@ public final class EventView {
 
     public void setEvent(Event event) {
         this.event = event;
-        String imageUrl = event.evaluate("image.url");
+        String imageUrl = null; // event.evaluate("image.url"); Event.image is deprecated
         boolean hasImage = imageUrl != null;
         eventImageScalePane.setVisible(hasImage);
         eventImageScalePane.setManaged(hasImage);

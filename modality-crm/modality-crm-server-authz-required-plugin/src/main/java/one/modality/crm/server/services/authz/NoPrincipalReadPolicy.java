@@ -4,6 +4,7 @@ import dev.webfx.platform.console.Console;
 import dev.webfx.stack.db.query.ProtectedEntityReadRegistry;
 import dev.webfx.stack.session.state.LogoutUserId;
 import dev.webfx.stack.session.state.ThreadLocalStateHolder;
+import one.modality.base.shared.services.domainmodel.DomainClassVisibility;
 
 import java.util.Arrays;
 import java.util.Set;
@@ -169,8 +170,71 @@ final class NoPrincipalReadPolicy implements ProtectedEntityReadRegistry.ReadPol
      * bulk read, not the per-row oracle, and the honest next step is to require a bound FIELD rather than
      * any binding at all — {@code cart.uuid} or {@code id}. That needs the shaper's field naming confirmed
      * against a real log line first, which is why it is not written here on a guess.
+     * <h3>{@code MailAccount} joined it when the tier arm arrived, and it is the reason that arm is not a
+     * one-liner</h3>
+     *
+     * <p>{@link #NON_PUBLIC_TIER_ENFORCING} refuses every root the declaration does not call {@code public}.
+     * {@code MailAccount} was declared {@code bo}, so the flat rule would have refused it — and TWO PUBLIC
+     * PAGES read it with no session: {@code /volunteer/arrival/$token} and {@code /volunteer/dates/$token}
+     * run {@code select id, email from MailAccount where organization=$1} to show the organisation's From:
+     * address to a volunteer who arrived from an email link and has never signed in.
+     *
+     * <p>So the row is now {@code reviewed} and the narrowing is here, where the same sentence already
+     * covers {@code Document}: bind something, or ask somebody else. Both pages bind. A dump of every
+     * organisation's mail configuration does not. Nothing secret is reachable either way — the SMTP
+     * credentials are behind {@code smtp_account_id} ({@code SmtpAccount}, declared {@code bo} and refused
+     * by the tier arm), and client WRITES to {@code mail_account} are denied outright by
+     * {@code ClientWriteSecrets}, which is the control that matters for a table whose {@code email} decides
+     * where an organisation's mail is delivered.
      */
-    static final Set<String> BOUNDED_ONLY_ROOTS = Set.of("Document");
+    static final Set<String> BOUNDED_ONLY_ROOTS = Set.of("Document", "MailAccount");
+
+    /**
+     * <b>ENFORCING on {@code staging}</b>, from the day it was written. A third switch for the same reason
+     * the second one exists: this arm is the widest of the three by two orders of magnitude, so it has to be
+     * revocable without touching the two that guard {@code Person} and the payment path.
+     *
+     * <h3>The rule</h3>
+     *
+     * <p>A client caller with no usable principal may read only what
+     * {@code domain-class-visibility.tsv} declares {@code public} — today 43 of 109 classes. Everything
+     * else is refused: 53 roots across the {@code bo}, {@code fo}, {@code server}, {@code super},
+     * {@code g} and {@code none} tiers. The declaration stopped being a report at that moment and became
+     * the rule, which is why it moved into {@code modality-base-shared-domainmodel} where a server can read
+     * it: a copy of it in this file would be the exact mistake its own header records.
+     *
+     * <h3>{@code reviewed} is skipped, and that is the whole safety of it</h3>
+     *
+     * <p>Thirteen classes are declared {@code reviewed} — "governed by a rule this file does not restate" —
+     * and this arm does not touch them. {@code Cart} is read anonymously on {@code cart.uuid} by
+     * resume-payment, {@code Document} by the same page, {@code MagicLink} by the sign-in flow,
+     * {@code MailAccount} by two public volunteer pages. A flat "refuse everything not public" would have
+     * closed a live payment path and a sign-in. They are narrowed by {@link #CLOSED_ROOTS} and
+     * {@link #BOUNDED_ONLY_ROOTS} above instead, which is a per-root judgement rather than a tier.
+     *
+     * <h3>Fail closed, with one deliberate exception</h3>
+     *
+     * <p>A root whose NAME IS NOT IN THE DECLARATION is refused: that is the fail-closed direction, and it
+     * means a class added to the model is unreadable anonymously until somebody declares it rather than
+     * readable until somebody notices. {@code check-visibility-declaration.py} fails CI long before that
+     * can reach an environment, so this is a backstop and not a workflow.
+     *
+     * <p><b>A request with NO root at all is NOT claimed</b>, which is the exception and is not an
+     * oversight. {@code entityName()} being {@code null} means the registry could not tell what was being
+     * asked for — it is "unknown question", not "unknown class" — and refusing on it would refuse on a
+     * parsing gap rather than on a judgement. Both arms above already skip it; the gap is shared, named
+     * here, and closing it belongs with whatever makes the root always resolvable.
+     *
+     * <h3>What it was checked against before it shipped</h3>
+     *
+     * <p>Every PUBLIC route in the front office was traced to the roots it reads — the eleven that hang off
+     * {@code rootRoute} rather than the protected layout. Exactly one read a root this arm would refuse,
+     * and it is the {@code MailAccount} case above; {@code /support-view/$token} looked like a second until
+     * it turned out to redeem its token for a session before reading anything. Guests are unaffected: a
+     * guest carries a {@code ModalityGuestPrincipal}, so {@code isLogoutUserIdOrNull} is false for them and
+     * {@code DocumentLine} — declared {@code g} and refused here — is still readable on the cart path.
+     */
+    static final boolean NON_PUBLIC_TIER_ENFORCING = true;
 
     @Override
     public String refusalReason(ProtectedEntityReadRegistry.ReadRequest request) {
@@ -178,16 +242,26 @@ final class NoPrincipalReadPolicy implements ProtectedEntityReadRegistry.ReadPol
         // Checked second and only when the first did not claim it, so a root in both lists would be governed
         // by the stricter arm rather than by whichever test ran first.
         boolean unboundedRoot = !closedRoot && claimsUnbounded(request);
-        if (!closedRoot && !unboundedRoot)
+        // Checked last, and it claims only what the other two did not: every root they name is declared
+        // `reviewed`, which this arm skips by construction. The order is belt and braces rather than load
+        // bearing — but if a `reviewed` row were ever changed, the per-root judgement should still win over
+        // the tier, and this ordering is what makes that true.
+        boolean nonPublicTier = !closedRoot && !unboundedRoot && claimsNonPublicTier(request);
+        if (!closedRoot && !unboundedRoot && !nonPublicTier)
             return null;
-        boolean enforcing = closedRoot ? ENFORCING : UNBOUNDED_ENFORCING;
+        boolean enforcing = closedRoot ? ENFORCING
+                          : unboundedRoot ? UNBOUNDED_ENFORCING
+                          : NON_PUBLIC_TIER_ENFORCING;
         // Ends every line of this arm, so one log filter catches all of them and nothing else. The caller is
         // named by KIND, never by value — there is no principal to name, and the statement is not logged:
         // its literals are the email somebody was asked about.
         Console.log("🛡 " + (enforcing ? "REFUSED" : "WOULD REFUSE") + " READ of " + request.entityName()
                     + " by " + (ThreadLocalStateHolder.getUserId() == null ? "anonymous" : "a signed-out caller")
                     + " reaching " + Arrays.toString(request.touchedTables())
-                    + (request.bounded() ? "" : " UNBOUNDED"));
+                    + (request.bounded() ? "" : " UNBOUNDED")
+                    // Which arm, so a line is actionable without re-deriving it: the tier is the fix when
+                    // the declaration is wrong, and a root with no row at all is a different bug entirely.
+                    + (nonPublicTier ? " declared " + declaredTierFor(request.entityName()) : ""));
         return enforcing ? REFUSED : null;
     }
 
@@ -209,6 +283,33 @@ final class NoPrincipalReadPolicy implements ProtectedEntityReadRegistry.ReadPol
             return false;
         String root = request.entityName();
         return root != null && BOUNDED_ONLY_ROOTS.contains(root);
+    }
+
+    /**
+     * Whether the tier arm claims the read: a client caller who is nobody, asking for a root the
+     * declaration does not call {@code public}.
+     *
+     * <p>See {@link #NON_PUBLIC_TIER_ENFORCING} for the rule and what it was measured against. Separate
+     * from {@link #claims} and {@link #claimsUnbounded} for the reason they are separate from each other —
+     * three switches, three questions, and a caller of any of them must be able to ask which one it is.
+     */
+    boolean claimsNonPublicTier(ProtectedEntityReadRegistry.ReadRequest request) {
+        if (!ThreadLocalStateHolder.isClientOrigin())
+            return false;
+        if (!LogoutUserId.isLogoutUserIdOrNull(ThreadLocalStateHolder.getUserId()))
+            return false;
+        String root = request.entityName();
+        if (root == null) // "unknown question", not "unknown class" — see the switch's javadoc
+            return false;
+        // Not public and not governed elsewhere. Unknown-to-the-declaration falls through both and is
+        // claimed, which is the fail-closed direction.
+        return !DomainClassVisibility.isPublic(root) && !DomainClassVisibility.isGovernedElsewhere(root);
+    }
+
+    /** The declared tier, or a marker for a root the declaration has no row for. Log text only. */
+    private static String declaredTierFor(String root) {
+        String tier = DomainClassVisibility.tierOf(root);
+        return tier != null ? tier : "NOTHING (no row in the declaration)";
     }
 
     /**

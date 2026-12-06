@@ -94,14 +94,21 @@ public class ReadPolicyChainCheck {
             r -> after.add("second still ran") }).refusalReason(REQUEST);
         check("a throwing observer does not stop the ones after it", after.size() == 1);
 
-        // ── WHAT IS REGISTERED TODAY. This change must add no member: one policy, no observers, so every
-        // read gets the same answer from the same code as before it. When the inventory arm lands, this
-        // assertion is the one that has to be updated on purpose.
+        // ── WHAT IS REGISTERED TODAY. The note that stood here said this assertion would have to be
+        // updated on purpose when a second member landed, and that is what this is: GuestTierReadPolicy
+        // joined on 2026-12-06. Still no observers.
+        //
+        // The ORDER is asserted, not just the count. The two policies are disjoint by caller — one claims
+        // only a caller with no usable principal, the other only a ModalityGuestPrincipal — so today the
+        // order decides nothing. It is pinned anyway because that disjointness is a property of two
+        // `claims` methods in two files, and the day one of them widens, "first reason wins" stops being
+        // a formality. Keeping the no-principal arms first means their callers meet the same code in the
+        // same order as they did when this chain held one member.
         ReadPolicyChain asRegistered = new ReadPolicyChain(
-            new ProtectedEntityReadRegistry.ReadPolicy[] { new NoPrincipalReadPolicy() },
+            new ProtectedEntityReadRegistry.ReadPolicy[] { new NoPrincipalReadPolicy(), new GuestTierReadPolicy() },
             new ReadPolicyChain.Observer[0]);
-        check("as registered: exactly one policy and no observers",
-              asRegistered.policyCount() == 1 && asRegistered.observerCount() == 0);
+        check("as registered: exactly two policies and no observers",
+              asRegistered.policyCount() == 2 && asRegistered.observerCount() == 0);
 
         System.out.println(fail == 0 ? "\nALL " + pass + " PASS" : "\n" + fail + " FAILED");
         if (fail > 0)
