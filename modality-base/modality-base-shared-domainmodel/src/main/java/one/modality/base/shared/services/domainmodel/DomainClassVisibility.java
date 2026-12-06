@@ -83,6 +83,18 @@ public final class DomainClassVisibility {
     public static final String FRONT_OFFICE = "fo";
 
     /**
+     * The tier a BACK OFFICE adds to {@link #FRONT_OFFICE}: readable by a client-origin caller whose session
+     * is effectively back office (the verified token audience). {@code public ⊂ g ⊂ fo ⊂ bo}.
+     */
+    public static final String BACKOFFICE = "bo";
+
+    /**
+     * The tier only a PLATFORM super administrator adds to {@link #BACKOFFICE}. Above it sit {@code server}
+     * (no client reads it) and {@code none} (nobody reads it), which no client tier reaches.
+     */
+    public static final String SUPER = "super";
+
+    /**
      * The tier that means "governed by a rule this file does not restate".
      *
      * <p>A blanket rule must SKIP these rather than refuse them. {@code Cart} is read anonymously on
@@ -180,6 +192,29 @@ public final class DomainClassVisibility {
     public static boolean isFrontOfficeReadable(String className) {
         String tier = tierOf(className);
         return PUBLIC.equals(tier) || GUEST.equals(tier) || FRONT_OFFICE.equals(tier);
+    }
+
+    /**
+     * Whether a BACK OFFICE may read this class: {@link #PUBLIC}, {@link #GUEST}, {@link #FRONT_OFFICE} or
+     * {@link #BACKOFFICE}. {@link #REVIEWED} is false here for the reason it is everywhere else — ask
+     * {@link #isGovernedElsewhere} too. {@link #SUPER} is false: that is {@link #isSuperAdminReadable}'s.
+     */
+    public static boolean isBackofficeReadable(String className) {
+        String tier = tierOf(className);
+        return isFrontOfficeReadable(className) || BACKOFFICE.equals(tier);
+    }
+
+    /**
+     * Whether a PLATFORM super administrator may read this class: everything {@link #isBackofficeReadable}
+     * allows, plus {@link #SUPER}. Never {@code server} or {@code none}, which no client reads.
+     */
+    public static boolean isSuperAdminReadable(String className) {
+        return isBackofficeReadable(className) || SUPER.equals(tierOf(className));
+    }
+
+    /** Whether this class is declared {@link #SUPER} — the one tier whose answer depends on WHICH back office. */
+    public static boolean isSuperTier(String className) {
+        return SUPER.equals(tierOf(className));
     }
 
     private static Map<String, String> parse(String tsv) {

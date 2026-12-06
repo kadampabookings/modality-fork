@@ -426,9 +426,14 @@ public final class ProtectedEntityWritesJob implements ApplicationJob {
         // unscoped the forty-six `bo`/`server`/`super`/`none` roots that carry no member rule. Disjoint
         // from the other two by caller, so the order still changes no answer; a back office is
         // effectivelyBackoffice and claimed by none of the three, governed by its grant-keyed scope instead.
+        //
+        // And fourth the BACK-OFFICE tier rule: an effectively-back-office caller may read `public`, `g`,
+        // `fo` and `bo`; a platform super administrator (unrestricted in the scope cache) adds `super`; no
+        // client reads `server` or `none`. The remainder the first three leave, so still disjoint by caller.
         ProtectedEntityReadRegistry.registerReadPolicy(new ReadPolicyChain(
             new ProtectedEntityReadRegistry.ReadPolicy[] {
-                new NoPrincipalReadPolicy(), new GuestTierReadPolicy(), new FrontOfficeTierReadPolicy() },
+                new NoPrincipalReadPolicy(), new GuestTierReadPolicy(), new FrontOfficeTierReadPolicy(),
+                new BackofficeTierReadPolicy() },
             new ReadPolicyChain.Observer[0]));
         // The data-scope half of the read plan, and the first rule of its kind: who may read a stored
         // conversation. Registered unconditionally, and inert until ChatReadScope.ENFORCING — with it false
@@ -552,8 +557,14 @@ public final class ProtectedEntityWritesJob implements ApplicationJob {
                     + (GuestTierReadPolicy.ENFORCING ? " — ENFORCING" : " — observing only, nothing is refused yet")
                     + "; anonymous keeps `public` only (" + nPublic + ")");
         Console.log("🛡 Client read rules — a front-office MEMBER may root a read only at a `public`, `g` or"
-                    + " `fo` class (" + nFront + " of " + nTotal + "; `reviewed` governed elsewhere, back office unrestricted)"
+                    + " `fo` class (" + nFront + " of " + nTotal + "; `reviewed` governed elsewhere)"
                     + (FrontOfficeTierReadPolicy.ENFORCING ? " — ENFORCING" : " — observing only, nothing is refused yet"));
+        long nBack = tiers.stream().filter(t -> DomainClassVisibility.PUBLIC.equals(t) || DomainClassVisibility.GUEST.equals(t) || DomainClassVisibility.FRONT_OFFICE.equals(t) || DomainClassVisibility.BACKOFFICE.equals(t)).count();
+        long nSuper = nBack + tiers.stream().filter(DomainClassVisibility.SUPER::equals).count();
+        Console.log("🛡 Client read rules — a BACK OFFICE may root a read only at a `public`, `g`, `fo` or `bo`"
+                    + " class (" + nBack + " of " + nTotal + "), a platform super admin adds `super` (" + nSuper
+                    + "); `server`/`none` no client; `reviewed` governed elsewhere"
+                    + (BackofficeTierReadPolicy.ENFORCING ? " — ENFORCING" : " — observing only, nothing is refused yet"));
     }
 
     /**

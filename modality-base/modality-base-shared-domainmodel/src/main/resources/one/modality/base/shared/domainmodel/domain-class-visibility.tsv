@@ -85,7 +85,7 @@
 class	read	bounded	note
 AllocationRule	bo	-	
 Attendance	g	-	Moved from `fo` to `g` when GuestTierReadPolicy was written, and found the way the MailAccount row was: by tracing what the code does rather than trusting the row. load-pending-bookings.ts reads it on the EXPLICIT guest branch -- `select id,date,... from Attendance where documentLine.(!cancelled and document.(event=$1 and id in $2))` -- and production's fourteen-day guest census records it too (2 reads, bound by documentLine.document.event and .document.id). The call carries `.catch(() => [])`, so refusing it would have raised nothing and shown a guest their booking with every attendance silently missing. Widens nothing for the anonymous tier: `g` is not `public`, so NoPrincipalReadPolicy refuses it exactly as before.
-AuthorizationOrganizationAdmin	server	-	
+AuthorizationOrganizationAdmin	bo	-	Which person administers which centre. The legacy JavaFX back office's Administrators screen (AdministratorsActivity, AssignAdminToOrganizationDialog, compiled into the GWT back office) reads AND inserts it. server until 2026-12-06, when the back-office tier arm's trace found that read -- re-declared bo so the arm does not break the screen.
 AuthorizationOrganizationUserAccess	bo	-	
 AuthorizationRole	bo	-	
 AuthorizationRoleOperation	bo	-	
@@ -108,7 +108,7 @@ ConversationParticipant	reviewed	-	Governed by its own read rule. In FrontOffice
 Country	public	-	
 Currency	public	-	
 DayTemplate	bo	-	
-DevIssue	super	-	
+DevIssue	bo	-	The staff dev-issue work list. Read by the React /dev-issues page AND by every support agent's conversation view (useDevIssues in ConversationView, the link-dev-issue picker). super until 2026-12-06, when the back-office tier arm's trace found the support-chat read -- re-declared bo so a support agent who is not a platform super admin keeps the picker.
 Document	reviewed	yes	Governed by its own read rule. NoPrincipalReadPolicy.BOUNDED_ONLY_ROOTS: a caller with no session must bind.
 DocumentLine	g	-	
 Error	none	-	Written by the front office; no client reads it (DBeaver only so far).

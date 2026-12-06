@@ -4,7 +4,7 @@ import dev.webfx.stack.orm.dql.sqlcompiler.ClientReadTier;
 import one.modality.base.shared.services.domainmodel.DomainClassVisibility;
 
 /**
- * The two tier arms, expressed at the compiler's select-root seam instead of (only) in the guard's shape read.
+ * The tier arms, expressed at the compiler's select-root seam instead of (only) in the guard's shape read.
  *
  * <p>{@link NoPrincipalReadPolicy#claimsNonPublicTier}, {@link GuestTierReadPolicy#claims} and {@link
  * FrontOfficeTierReadPolicy#claims} decide the same thing this does — may this caller's tier ROOT a read at
@@ -26,9 +26,10 @@ import one.modality.base.shared.services.domainmodel.DomainClassVisibility;
  * exact by construction: {@code tokenForCaller} returns {@link ChatReadScope#GUEST} for a {@code
  * ModalityGuestPrincipal} and {@link ChatReadScope#ANONYMOUS} for {@code LogoutUserId.isLogoutUserIdOrNull} —
  * the populations {@link GuestTierReadPolicy} and {@link NoPrincipalReadPolicy}'s tier arm name, and {@link
- * ChatReadScope#MEMBER} for a front-office caller, the population {@link FrontOfficeTierReadPolicy} names. A
- * back office or an unrestricted caller gets a token this refuses nothing under, which is right: their tier
- * roots anything, and the arms say so too.
+ * ChatReadScope#MEMBER} for a front-office caller, the population {@link FrontOfficeTierReadPolicy} names, and
+ * {@link ChatReadScope#BACKOFFICE} / {@link ChatReadScope#UNRESTRICTED} for a back office, the population {@link
+ * BackofficeTierReadPolicy} names — {@code UNRESTRICTED} exactly when the cached scope is, which is the same
+ * test that arm applies to a {@code super} root.
  *
  * <h3>Defers to the arms' own switches — ONE source of truth for "is this tier enforced"</h3>
  *
@@ -117,7 +118,21 @@ final class TierReadScope implements ClientReadTier.Provider {
                    && !DomainClassVisibility.isFrontOfficeReadable(root)
                    && !DomainClassVisibility.isGovernedElsewhere(root)
                    ? FrontOfficeTierReadPolicy.REFUSED : null;
-        // Back office, unrestricted, or a caller with no token: their tier roots anything.
+        // Back office: public, g, fo or bo, mirroring BackofficeTierReadPolicy and gated by its switch. `super`
+        // is refused here: the endpoint arm allows it only on a cached UNRESTRICTED scope, and that same
+        // cached answer is what makes tokenForCaller hand UNRESTRICTED rather than BACKOFFICE.
+        if (ChatReadScope.BACKOFFICE.equals(scopeToken))
+            return BackofficeTierReadPolicy.ENFORCING
+                   && !DomainClassVisibility.isBackofficeReadable(root)
+                   && !DomainClassVisibility.isGovernedElsewhere(root)
+                   ? BackofficeTierReadPolicy.REFUSED : null;
+        // Platform super administrator: everything but server and none (and no-row, fail closed).
+        if (ChatReadScope.UNRESTRICTED.equals(scopeToken))
+            return BackofficeTierReadPolicy.ENFORCING
+                   && !DomainClassVisibility.isSuperAdminReadable(root)
+                   && !DomainClassVisibility.isGovernedElsewhere(root)
+                   ? BackofficeTierReadPolicy.REFUSED : null;
+        // A caller with no token: the seam is not flowing; the endpoint arms still enforce.
         return null;
     }
 

@@ -96,7 +96,7 @@ public class ReadPolicyChainCheck {
 
         // ── WHAT IS REGISTERED TODAY. The note that stood here said this assertion would have to be
         // updated on purpose when a member landed, and that is what this is: GuestTierReadPolicy joined on
-        // 2026-12-06, and FrontOfficeTierReadPolicy the same day. Still no observers.
+        // 2026-12-06, FrontOfficeTierReadPolicy the same day, and BackofficeTierReadPolicy after it. Still no observers.
         //
         // The ORDER is asserted, not just the count. The three policies are disjoint by caller — one claims
         // only a caller with no usable principal, the second only a ModalityGuestPrincipal, the third only a
@@ -107,10 +107,11 @@ public class ReadPolicyChainCheck {
         // when this chain held one member.
         ReadPolicyChain asRegistered = new ReadPolicyChain(
             new ProtectedEntityReadRegistry.ReadPolicy[] {
-                new NoPrincipalReadPolicy(), new GuestTierReadPolicy(), new FrontOfficeTierReadPolicy() },
+                new NoPrincipalReadPolicy(), new GuestTierReadPolicy(), new FrontOfficeTierReadPolicy(),
+                new BackofficeTierReadPolicy() },
             new ReadPolicyChain.Observer[0]);
-        check("as registered: exactly three policies and no observers",
-              asRegistered.policyCount() == 3 && asRegistered.observerCount() == 0);
+        check("as registered: exactly four policies and no observers",
+              asRegistered.policyCount() == 4 && asRegistered.observerCount() == 0);
 
         System.out.println(fail == 0 ? "\nALL " + pass + " PASS" : "\n" + fail + " FAILED");
         if (fail > 0)
