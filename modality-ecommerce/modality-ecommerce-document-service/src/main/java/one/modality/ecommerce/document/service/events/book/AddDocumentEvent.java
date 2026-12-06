@@ -141,7 +141,10 @@ public final class AddDocumentEvent extends AbstractDocumentEvent {
     protected void createDocument() {
         if (isForSubmit()) {
             document = updateStore.insertEntity(Document.class, getDocumentPrimaryKey());
-            document.setFieldValue("activity", 12); // GP Class TODO: remove activity from DB
+            // No activity: Document.activity left the domain model with the Activity class (modality 3081fe9b5),
+            // so naming it here threw "Domain field 'activity' not found" on every new booking's submit. The
+            // column stays in the database as `activity_id integer DEFAULT 12 NOT NULL`, so the insert still
+            // gets the 12 (GP Class) this line used to write.
         } else {
             super.createDocument();
         }
