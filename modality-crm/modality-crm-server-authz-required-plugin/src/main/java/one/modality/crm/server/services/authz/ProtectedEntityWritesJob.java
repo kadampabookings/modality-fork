@@ -18,6 +18,7 @@ import dev.webfx.stack.orm.datasourcemodel.service.DataSourceModelService;
 import dev.webfx.stack.orm.entity.Entities;
 import dev.webfx.stack.orm.entity.Entity;
 import dev.webfx.stack.orm.entity.EntityStore;
+import one.modality.base.shared.services.domainmodel.DomainClassVisibility;
 import dev.webfx.stack.session.state.StateAccessor;
 import dev.webfx.stack.session.state.ThreadLocalStateHolder;
 
@@ -418,8 +419,25 @@ public final class ProtectedEntityWritesJob implements ApplicationJob {
         // reading, unscoped, the hundred-odd roots that carry no guest rule. The two are disjoint by
         // caller, so the order below changes no answer; the no-principal arms stay first so that their
         // callers meet the same code in the same order as before this line was added.
+        //
+        // And third the FRONT-OFFICE tier rule: a signed-in member — client-origin, a real non-guest
+        // principal, NOT effectively back office — may read `public`, `g` and `fo` classes only. The third
+        // population the first two name by exclusion, and a member was allow-by-default until now, reading
+        // unscoped the forty-six `bo`/`server`/`super`/`none` roots that carry no member rule. Disjoint
+        // from the other two by caller, so the order still changes no answer; a back office is
+        // effectivelyBackoffice and claimed by none of the three, governed by its grant-keyed scope instead.
+        //
+        // And fourth the BACK-OFFICE tier rule: an effectively-back-office caller may read `public`, `g`,
+        // `fo` and `bo`; a platform super administrator (unrestricted in the scope cache) adds `super`; no
+        // client reads `server` or `none`. The remainder the first three leave, so still disjoint by caller.
+        //
+        // And fifth, NOT disjoint by caller: outside the back office, a read touching a volunteer table must be
+        // rooted there and bind its link token (the declaration's `bounded = token`, enforced). Last, so the
+        // tier arms' reasons win where both refuse.
         ProtectedEntityReadRegistry.registerReadPolicy(new ReadPolicyChain(
-            new ProtectedEntityReadRegistry.ReadPolicy[] { new NoPrincipalReadPolicy(), new GuestTierReadPolicy() },
+            new ProtectedEntityReadRegistry.ReadPolicy[] {
+                new NoPrincipalReadPolicy(), new GuestTierReadPolicy(), new FrontOfficeTierReadPolicy(),
+                new BackofficeTierReadPolicy(), new TokenBoundReadPolicy() },
             new ReadPolicyChain.Observer[0]));
         // The data-scope half of the read plan, and the first rule of its kind: who may read a stored
         // conversation. Registered unconditionally, and inert until ChatReadScope.ENFORCING — with it false
@@ -528,6 +546,32 @@ public final class ProtectedEntityWritesJob implements ApplicationJob {
                     + String.join(", ", new java.util.TreeSet<>(NoPrincipalReadPolicy.BOUNDED_ONLY_ROOTS))
                     + " (an unbounded select; a bound one still runs)"
                     + (NoPrincipalReadPolicy.UNBOUNDED_ENFORCING ? " — ENFORCING" : " — observing only, nothing is refused yet"));
+        // The guest and front-office tier rules, each with its own switch, announced here for the reason the
+        // two lines above are: a census of zero refusals must be readable as "the rule held" rather than
+        // "the rule was never deployed", and a quiet security control is indistinguishable from an absent
+        // one. The counts come from the live declaration so a row moved between tiers shows up in the boot
+        // log rather than only in a diff.
+        java.util.Collection<String> tiers = DomainClassVisibility.tiers().values();
+        long nTotal = tiers.size();
+        long nPublic = tiers.stream().filter(DomainClassVisibility.PUBLIC::equals).count();
+        long nGuest = tiers.stream().filter(t -> DomainClassVisibility.PUBLIC.equals(t) || DomainClassVisibility.GUEST.equals(t)).count();
+        long nFront = tiers.stream().filter(t -> DomainClassVisibility.PUBLIC.equals(t) || DomainClassVisibility.GUEST.equals(t) || DomainClassVisibility.FRONT_OFFICE.equals(t)).count();
+        Console.log("🛡 Client read rules — a GUEST (cart-link principal) may root a read only at a `public`"
+                    + " or `g` class (" + nGuest + " of " + nTotal + "; `reviewed` governed elsewhere)"
+                    + (GuestTierReadPolicy.ENFORCING ? " — ENFORCING" : " — observing only, nothing is refused yet")
+                    + "; anonymous keeps `public` only (" + nPublic + ")");
+        Console.log("🛡 Client read rules — a front-office MEMBER may root a read only at a `public`, `g` or"
+                    + " `fo` class (" + nFront + " of " + nTotal + "; `reviewed` governed elsewhere)"
+                    + (FrontOfficeTierReadPolicy.ENFORCING ? " — ENFORCING" : " — observing only, nothing is refused yet"));
+        long nBack = tiers.stream().filter(t -> DomainClassVisibility.PUBLIC.equals(t) || DomainClassVisibility.GUEST.equals(t) || DomainClassVisibility.FRONT_OFFICE.equals(t) || DomainClassVisibility.BACKOFFICE.equals(t)).count();
+        long nSuper = nBack + tiers.stream().filter(DomainClassVisibility.SUPER::equals).count();
+        Console.log("🛡 Client read rules — a BACK OFFICE may root a read only at a `public`, `g`, `fo` or `bo`"
+                    + " class (" + nBack + " of " + nTotal + "), a platform super admin adds `super` (" + nSuper
+                    + "); `server`/`none` no client; `reviewed` governed elsewhere"
+                    + (BackofficeTierReadPolicy.ENFORCING ? " — ENFORCING" : " — observing only, nothing is refused yet"));
+        Console.log("🛡 Client read rules — outside the back office, " + TokenBoundReadPolicy.TOKEN_FIELD_BY_ROOT.keySet()
+                    + " are read only rooted there and bound to their link token"
+                    + (TokenBoundReadPolicy.ENFORCING ? " — ENFORCING" : " — observing only, nothing is refused yet"));
     }
 
     /**

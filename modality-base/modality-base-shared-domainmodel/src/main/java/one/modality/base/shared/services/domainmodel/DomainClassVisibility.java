@@ -70,6 +70,31 @@ public final class DomainClassVisibility {
     public static final String GUEST = "g";
 
     /**
+     * The tier a FRONT-OFFICE MEMBER adds to {@link #PUBLIC} and {@link #GUEST}: readable by a
+     * client-origin caller holding a real, non-guest principal whose session is not effectively back
+     * office.
+     *
+     * <p>The lattice is {@code public ⊂ g ⊂ fo}: a member reads everything a guest can, plus this tier.
+     * {@code GuestTierReadPolicy} does NOT add it — a guest sitting one step below the member is the point
+     * of having the step — and {@code NoPrincipalReadPolicy} adds neither. It is the widest tier any
+     * front-office caller reaches; {@code bo} and above are the back office's, governed by grants rather
+     * than by this declaration.
+     */
+    public static final String FRONT_OFFICE = "fo";
+
+    /**
+     * The tier a BACK OFFICE adds to {@link #FRONT_OFFICE}: readable by a client-origin caller whose session
+     * is effectively back office (the verified token audience). {@code public ⊂ g ⊂ fo ⊂ bo}.
+     */
+    public static final String BACKOFFICE = "bo";
+
+    /**
+     * The tier only a PLATFORM super administrator adds to {@link #BACKOFFICE}. Above it sit {@code server}
+     * (no client reads it) and {@code none} (nobody reads it), which no client tier reaches.
+     */
+    public static final String SUPER = "super";
+
+    /**
      * The tier that means "governed by a rule this file does not restate".
      *
      * <p>A blanket rule must SKIP these rather than refuse them. {@code Cart} is read anonymously on
@@ -151,6 +176,45 @@ public final class DomainClassVisibility {
     public static boolean isGuestReadable(String className) {
         String tier = tierOf(className);
         return PUBLIC.equals(tier) || GUEST.equals(tier);
+    }
+
+    /**
+     * Whether a FRONT-OFFICE MEMBER — a signed-in, non-guest caller whose session is not effectively back
+     * office — may read this class.
+     *
+     * <p>{@link #PUBLIC}, {@link #GUEST} or {@link #FRONT_OFFICE}, and nothing else. {@link #REVIEWED} is
+     * false here for the same reason it is false in {@link #isGuestReadable} and {@link #isPublic}: it is
+     * not a yes and not a no, so a caller asking this must ask {@link #isGovernedElsewhere} too. For a
+     * member that skip hands {@code Document} and {@code Person} to their own {@code CALLER_PERSON}-keyed
+     * scope, and {@code Cart} to the rule that governs it — a tier refusal that swallowed them would close
+     * the member's own booking and account pages.
+     */
+    public static boolean isFrontOfficeReadable(String className) {
+        String tier = tierOf(className);
+        return PUBLIC.equals(tier) || GUEST.equals(tier) || FRONT_OFFICE.equals(tier);
+    }
+
+    /**
+     * Whether a BACK OFFICE may read this class: {@link #PUBLIC}, {@link #GUEST}, {@link #FRONT_OFFICE} or
+     * {@link #BACKOFFICE}. {@link #REVIEWED} is false here for the reason it is everywhere else — ask
+     * {@link #isGovernedElsewhere} too. {@link #SUPER} is false: that is {@link #isSuperAdminReadable}'s.
+     */
+    public static boolean isBackofficeReadable(String className) {
+        String tier = tierOf(className);
+        return isFrontOfficeReadable(className) || BACKOFFICE.equals(tier);
+    }
+
+    /**
+     * Whether a PLATFORM super administrator may read this class: everything {@link #isBackofficeReadable}
+     * allows, plus {@link #SUPER}. Never {@code server} or {@code none}, which no client reads.
+     */
+    public static boolean isSuperAdminReadable(String className) {
+        return isBackofficeReadable(className) || SUPER.equals(tierOf(className));
+    }
+
+    /** Whether this class is declared {@link #SUPER} — the one tier whose answer depends on WHICH back office. */
+    public static boolean isSuperTier(String className) {
+        return SUPER.equals(tierOf(className));
     }
 
     private static Map<String, String> parse(String tsv) {
