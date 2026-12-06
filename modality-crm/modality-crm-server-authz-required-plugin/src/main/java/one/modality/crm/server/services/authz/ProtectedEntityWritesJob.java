@@ -410,8 +410,16 @@ public final class ProtectedEntityWritesJob implements ApplicationJob {
         // unregister the arm above and serve what it refuses. ReadPolicyChain is that trap closed:
         // members go in its lists, not through a second registration. Today it holds exactly this
         // one policy and no observers, so every read gets the same answer from the same code.
+        //
+        // And beside it the GUEST tier rule: a caller who authenticated with a booking link but holds no
+        // account may read `public` and `g` classes only. A SECOND policy rather than a fourth arm of the
+        // first, because every arm there begins with "this caller has no usable principal" and a guest
+        // fails that test — ModalityGuestPrincipal is a real principal, which is precisely why a guest was
+        // reading, unscoped, the hundred-odd roots that carry no guest rule. The two are disjoint by
+        // caller, so the order below changes no answer; the no-principal arms stay first so that their
+        // callers meet the same code in the same order as before this line was added.
         ProtectedEntityReadRegistry.registerReadPolicy(new ReadPolicyChain(
-            new ProtectedEntityReadRegistry.ReadPolicy[] { new NoPrincipalReadPolicy() },
+            new ProtectedEntityReadRegistry.ReadPolicy[] { new NoPrincipalReadPolicy(), new GuestTierReadPolicy() },
             new ReadPolicyChain.Observer[0]));
         // The data-scope half of the read plan, and the first rule of its kind: who may read a stored
         // conversation. Registered unconditionally, and inert until ChatReadScope.ENFORCING — with it false

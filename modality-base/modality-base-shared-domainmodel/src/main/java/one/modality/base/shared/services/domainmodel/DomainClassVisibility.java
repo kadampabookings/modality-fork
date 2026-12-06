@@ -58,6 +58,18 @@ public final class DomainClassVisibility {
     public static final String PUBLIC = "public";
 
     /**
+     * The tier a GUEST adds to {@link #PUBLIC}: readable by a caller who authenticated with a booking
+     * link but has no account.
+     *
+     * <p>A guest is not "nobody" — {@code ModalityGuestPrincipal} is a real principal — so none of the
+     * arms in {@code NoPrincipalReadPolicy} reaches one. {@code GuestTierReadPolicy} is the rule that
+     * does, and this is the only tier it adds: a guest may read {@code public} and {@code g}, nothing
+     * wider. There is deliberately no "fo for guests too" — the lattice says {@code public ⊂ g ⊂ fo},
+     * and a guest sitting one step up from the open tier is the whole point of having the step.
+     */
+    public static final String GUEST = "g";
+
+    /**
      * The tier that means "governed by a rule this file does not restate".
      *
      * <p>A blanket rule must SKIP these rather than refuse them. {@code Cart} is read anonymously on
@@ -124,6 +136,21 @@ public final class DomainClassVisibility {
     /** Whether this class has a read rule of its own, which a tier-based rule must not override. */
     public static boolean isGovernedElsewhere(String className) {
         return REVIEWED.equals(tierOf(className));
+    }
+
+    /**
+     * Whether a GUEST — authenticated by a booking link, holding no account — may read this class.
+     *
+     * <p>{@link #PUBLIC} or {@link #GUEST}, and nothing else. {@link #REVIEWED} is false here for the
+     * same reason it is false in {@link #isPublic}: it is not a yes and not a no, so a caller asking
+     * this must ask {@link #isGovernedElsewhere} too. For a guest that skip is not a nicety — {@code
+     * Document}, {@code Person} and {@code Cart} are all {@code reviewed}, and all three are what the
+     * guest's own cart-keyed scope narrows. A tier refusal that swallowed them would close the booking
+     * page the guest's link exists to open.
+     */
+    public static boolean isGuestReadable(String className) {
+        String tier = tierOf(className);
+        return PUBLIC.equals(tier) || GUEST.equals(tier);
     }
 
     private static Map<String, String> parse(String tsv) {
