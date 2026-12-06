@@ -70,6 +70,19 @@ public final class DomainClassVisibility {
     public static final String GUEST = "g";
 
     /**
+     * The tier a FRONT-OFFICE MEMBER adds to {@link #PUBLIC} and {@link #GUEST}: readable by a
+     * client-origin caller holding a real, non-guest principal whose session is not effectively back
+     * office.
+     *
+     * <p>The lattice is {@code public ⊂ g ⊂ fo}: a member reads everything a guest can, plus this tier.
+     * {@code GuestTierReadPolicy} does NOT add it — a guest sitting one step below the member is the point
+     * of having the step — and {@code NoPrincipalReadPolicy} adds neither. It is the widest tier any
+     * front-office caller reaches; {@code bo} and above are the back office's, governed by grants rather
+     * than by this declaration.
+     */
+    public static final String FRONT_OFFICE = "fo";
+
+    /**
      * The tier that means "governed by a rule this file does not restate".
      *
      * <p>A blanket rule must SKIP these rather than refuse them. {@code Cart} is read anonymously on
@@ -151,6 +164,22 @@ public final class DomainClassVisibility {
     public static boolean isGuestReadable(String className) {
         String tier = tierOf(className);
         return PUBLIC.equals(tier) || GUEST.equals(tier);
+    }
+
+    /**
+     * Whether a FRONT-OFFICE MEMBER — a signed-in, non-guest caller whose session is not effectively back
+     * office — may read this class.
+     *
+     * <p>{@link #PUBLIC}, {@link #GUEST} or {@link #FRONT_OFFICE}, and nothing else. {@link #REVIEWED} is
+     * false here for the same reason it is false in {@link #isGuestReadable} and {@link #isPublic}: it is
+     * not a yes and not a no, so a caller asking this must ask {@link #isGovernedElsewhere} too. For a
+     * member that skip hands {@code Document} and {@code Person} to their own {@code CALLER_PERSON}-keyed
+     * scope, and {@code Cart} to the rule that governs it — a tier refusal that swallowed them would close
+     * the member's own booking and account pages.
+     */
+    public static boolean isFrontOfficeReadable(String className) {
+        String tier = tierOf(className);
+        return PUBLIC.equals(tier) || GUEST.equals(tier) || FRONT_OFFICE.equals(tier);
     }
 
     private static Map<String, String> parse(String tsv) {

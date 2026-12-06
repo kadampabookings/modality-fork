@@ -141,7 +141,7 @@ MagicLink	reviewed	-	Governed by its own read rule.
 Mail	bo	-	Written by the front office; read in the back office.
 MailAccount	reviewed	yes	Governed by its own read rule. NoPrincipalReadPolicy.BOUNDED_ONLY_ROOTS: a caller with no session must bind. The row said `bo`, and that was wrong in the way only enforcement finds: the PUBLIC token pages /volunteer/arrival/$token and /volunteer/dates/$token run `select id, email from MailAccount where organization=$1` to show the organisation's From: address, and refusing the tier would have broken both. Nothing secret is here -- the SMTP credentials sit behind smtp_account_id (SmtpAccount, `bo`) -- and client WRITES are denied outright by ClientWriteSecrets, which is the control that matters for a table whose email decides where mail goes.
 Media	public	-	
-MediaConsumption	bo	-	Written by the front office; read in the back office.
+MediaConsumption	fo	-	Written by the front office; read by BOTH. A member reads their own play/download state (use-audio-tracks.ts, use-video-sessions.ts: select ... from MediaConsumption where ...person.frontendAccount=$1); the back office reads it too. bo until 2026-12-06, when the FO tier arm's trace found the front-office read -- the Attendance fo->g of the member arm. Not row-scoped server-side (the client self-scopes on frontendAccount=$1), a pre-existing matter the tier arm does not change.
 Method	public	-	
 MethodSupport	bo	-	
 MoneyAccount	bo	-	

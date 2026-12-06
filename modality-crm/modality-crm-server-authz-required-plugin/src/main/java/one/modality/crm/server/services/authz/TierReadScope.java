@@ -6,9 +6,10 @@ import one.modality.base.shared.services.domainmodel.DomainClassVisibility;
 /**
  * The two tier arms, expressed at the compiler's select-root seam instead of (only) in the guard's shape read.
  *
- * <p>{@link NoPrincipalReadPolicy#claimsNonPublicTier} and {@link GuestTierReadPolicy#claims} decide the same
- * thing this does — may this caller's tier ROOT a read at this class — but they decide it once, over the one
- * root the guard's shape attributes to the statement ({@code ReadRequest.entityName()}). That attribution takes
+ * <p>{@link NoPrincipalReadPolicy#claimsNonPublicTier}, {@link GuestTierReadPolicy#claims} and {@link
+ * FrontOfficeTierReadPolicy#claims} decide the same thing this does — may this caller's tier ROOT a read at
+ * this class — but they decide it once, over the one root the guard's shape attributes to the statement
+ * ({@code ReadRequest.entityName()}). That attribution takes
  * a union's first branch and a {@code WithSelect}'s MAIN select, so a back-office class named only in a CTE body
  * or a subquery, under a {@code public} main select, is never the root they see. {@code
  * docs/security/read-shape-root-attribution.md} measured it against staging with no session:
@@ -24,28 +25,29 @@ import one.modality.base.shared.services.domainmodel.DomainClassVisibility;
  * endpoint from that same thread state and rides to the compiler on the {@code QueryArgument}. The mapping is
  * exact by construction: {@code tokenForCaller} returns {@link ChatReadScope#GUEST} for a {@code
  * ModalityGuestPrincipal} and {@link ChatReadScope#ANONYMOUS} for {@code LogoutUserId.isLogoutUserIdOrNull} —
- * the two populations {@link GuestTierReadPolicy} and {@link NoPrincipalReadPolicy}'s tier arm name. A member,
- * a back office or an unrestricted caller gets a token this refuses nothing under, which is right: their tier
+ * the populations {@link GuestTierReadPolicy} and {@link NoPrincipalReadPolicy}'s tier arm name, and {@link
+ * ChatReadScope#MEMBER} for a front-office caller, the population {@link FrontOfficeTierReadPolicy} names. A
+ * back office or an unrestricted caller gets a token this refuses nothing under, which is right: their tier
  * roots anything, and the arms say so too.
  *
  * <h3>Defers to the arms' own switches — ONE source of truth for "is this tier enforced"</h3>
  *
- * <p>It does not re-decide enforcement: it reads {@link NoPrincipalReadPolicy#NON_PUBLIC_TIER_ENFORCING} and
- * {@link GuestTierReadPolicy#ENFORCING}, and the reasons those were made compile-time constants in another
- * file hold here too. {@code reviewed} is skipped exactly as the arms skip it — {@code Document}, {@code
- * Person} and {@code Cart} are governed elsewhere, and refusing the tier would close the booking page a guest's
- * link exists to open. A root the declaration has no row for falls through both {@code isPublic}/{@code
- * isGuestReadable} and is refused, which is the fail-closed direction the arms take.
+ * <p>It does not re-decide enforcement: it reads {@link NoPrincipalReadPolicy#NON_PUBLIC_TIER_ENFORCING},
+ * {@link GuestTierReadPolicy#ENFORCING} and {@link FrontOfficeTierReadPolicy#ENFORCING}, and the reasons
+ * those were made compile-time constants in another file hold here too. {@code reviewed} is skipped exactly
+ * as the arms skip it — {@code Document}, {@code Person} and {@code Cart} are governed elsewhere, and
+ * refusing the tier would close the booking or account page a caller's link exists to open. A root the
+ * declaration has no row for falls through {@code isPublic}/{@code isGuestReadable}/{@code
+ * isFrontOfficeReadable} and is refused, which is the fail-closed direction the arms take.
  *
- * <h3>Why it is DORMANT, and why it is a backstop rather than a replacement</h3>
+ * <h3>Why it is a backstop rather than a replacement</h3>
  *
- * <p>{@link #ENFORCING} is {@code false}: registered, so the seam is wired and the SQL of every statement is
- * byte-for-byte what it was, but refusing nothing. The two arms still enforce the ordinary rooted case at the
- * endpoint, where the refusal carries a clean message and the {@code 🛡} log a human greps. This seam's only
- * ADDED coverage is the CTE/subquery root the shape read misses — and whether a row can be EXTRACTED through
- * that shape is still open (the staging test showed the class is NAMED, not that data comes out). So going live
- * is a reviewed flip of this one constant, after a staging measurement, the same way every arm in this arc
- * started off and was flipped on evidence.
+ * <p>{@link #ENFORCING} is {@code true} (since 2026-12-06): the seam refuses a non-root select — a CTE body,
+ * a subquery, a union branch — rooted at a class the caller's tier may not root, which is the one shape the
+ * endpoint arms' single-root shape read never attributes. The three arms still enforce the ordinary rooted
+ * case at the endpoint, where the refusal carries a clean message and the {@code 🛡} log a human greps; this
+ * seam adds only the coverage they cannot reach. Each tier here is gated by that arm's OWN switch, so a seam
+ * refusal can never outlive the endpoint rule it mirrors.
  *
  * <p>It is a backstop and not the arms' replacement for a structural reason: this seam fires only while the
  * scope token is flowing, which is only while {@code ChatReadScope.enforcesAnything()} — the arms read thread
@@ -64,8 +66,8 @@ final class TierReadScope implements ClientReadTier.Provider {
      * field-list scalar subquery ({@code select (select count(1) from AllocationRule) from Book limit 1}), a
      * shape the guard's single-root shape read never attributes. See {@code read-shape-root-attribution.md}.
      *
-     * <p>While false this provider refused nothing and the two read-policy arms did all the enforcing; true, it
-     * adds the coverage the arms cannot reach — a non-root select (CTE body, subquery, union branch) rooted at a
+     * <p>While false this provider refused nothing and the endpoint read-policy arms did all the enforcing;
+     * true, it adds the coverage the arms cannot reach — a non-root select (CTE body, subquery, union branch) rooted at a
      * class the caller's tier may not root. It stays a backstop beside the arms, not a replacement: it fires
      * only while the scope token flows (i.e. while {@code ChatReadScope.enforcesAnything()}), and the arms,
      * reading thread state, do not depend on that.
@@ -107,7 +109,15 @@ final class TierReadScope implements ClientReadTier.Provider {
                    && !DomainClassVisibility.isGuestReadable(root)
                    && !DomainClassVisibility.isGovernedElsewhere(root)
                    ? GuestTierReadPolicy.REFUSED : null;
-        // Member, back office, unrestricted, or a caller with no token: their tier roots anything.
+        // Member (front office): public, g or fo, mirroring FrontOfficeTierReadPolicy and gated by its
+        // switch. A back office reaches this method under BACKOFFICE / UNRESTRICTED, not MEMBER, so it is
+        // untouched here just as it is by the endpoint arm.
+        if (ChatReadScope.MEMBER.equals(scopeToken))
+            return FrontOfficeTierReadPolicy.ENFORCING
+                   && !DomainClassVisibility.isFrontOfficeReadable(root)
+                   && !DomainClassVisibility.isGovernedElsewhere(root)
+                   ? FrontOfficeTierReadPolicy.REFUSED : null;
+        // Back office, unrestricted, or a caller with no token: their tier roots anything.
         return null;
     }
 
