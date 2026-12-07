@@ -24,6 +24,8 @@ import dev.webfx.stack.session.state.ThreadLocalStateHolder;
  * <h3>What is NOT here, and why</h3>
  *
  * <ul>
+ *   <li>A comment column of a table denied whole ({@code lt_test_set}, by {@link ClientReadUnusedTables}):
+ *       already unreadable by every client, and declaring it here throws at boot.</li>
  *   <li>{@code scheduled_item.comment} and every {@code *_comment_label_id} — not anybody's note but
  *       catalogue text staff write for the public: the session subtitle on the video, livestream and booking
  *       pages ({@code use-video-sessions.ts}, {@code use-stream-event.ts}, {@code CeremonyOptionCard},
@@ -68,7 +70,11 @@ final class ClientReadStaffOnlyColumns {
         {"resource_configuration", "comment"},
         {"rate", "comment"},
         {"option", "document_line_comment"},
-        {"lt_test_set", "comment"},
+        // NOT lt_test_set.comment: ClientReadUnusedTables denies that whole table, and declaring a column of a
+        // denied table here THROWS (it would be opening a deny to staff). It did, on staging, 2026-12-07: the
+        // throw aborted ProtectedEntityWritesJob.onInit at this call, so the read policies, the read scopes and
+        // the write policies registered after it never were. DeclarationOrderCheck now runs every declaration
+        // in the job's own order.
     };
 
     /**
