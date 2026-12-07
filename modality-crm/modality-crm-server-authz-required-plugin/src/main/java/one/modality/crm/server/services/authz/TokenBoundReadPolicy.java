@@ -2,6 +2,7 @@ package one.modality.crm.server.services.authz;
 
 import dev.webfx.platform.console.Console;
 import dev.webfx.stack.db.query.ProtectedEntityReadRegistry;
+import dev.webfx.stack.session.state.StateAccessor;
 import dev.webfx.stack.session.state.ThreadLocalStateHolder;
 
 import java.util.Arrays;
@@ -92,12 +93,22 @@ final class TokenBoundReadPolicy implements ProtectedEntityReadRegistry.ReadPoli
     boolean claims(ProtectedEntityReadRegistry.ReadRequest request) {
         if (!ThreadLocalStateHolder.isClientOrigin())
             return false;
-        if (ThreadLocalStateHolder.isEffectivelyBackoffice())
+        // The VERIFIED audience only — never isEffectivelyBackoffice(), which falls back to the client's own
+        // `backoffice` claim whenever no token verified. That is exactly the caller this rule exists for: one
+        // with NO session, sending `backoffice: true` and no token, was exempted here and read the volunteer
+        // tables in full, since the no-session arm admits them as `public` (security review, 2026-12-07).
+        // A signed-in caller always has a verified audience, so the back office loses nothing.
+        if (isVerifiedBackoffice())
             return false;
         if (!touchesTokenBoundTable(request.touchedTables()))
             return false;
         String tokenField = TOKEN_FIELD_BY_ROOT.get(request.entityName());
         return tokenField == null || !contains(request.boundFields(), tokenField);
+    }
+
+    /** True only for an audience signed into a token this server verified; null (no token) is not. */
+    static boolean isVerifiedBackoffice() {
+        return Boolean.TRUE.equals(StateAccessor.getVerifiedBackoffice(ThreadLocalStateHolder.getThreadLocalState()));
     }
 
     private static boolean touchesTokenBoundTable(String[] tables) {
