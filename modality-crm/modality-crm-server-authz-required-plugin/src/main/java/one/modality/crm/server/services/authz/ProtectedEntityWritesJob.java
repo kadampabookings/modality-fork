@@ -354,6 +354,9 @@ public final class ProtectedEntityWritesJob implements ApplicationJob {
         // that none ever starts to by accident. Surface rather than secrecy, which is why it is a list of
         // its own rather than more lines in the one above.
         ClientReadUnusedTables.declare();
+        // And the columns only staff may read: every comment. A rule of the guard for the same reason as the
+        // two above, and declared after them so a secret declared there is never loosened here (that throws).
+        ClientReadStaffOnlyColumns.declare();
         // And step 0 of the READ plan, the twin of the write inventory: learn what the clients read before
         // writing the rule that constrains the rest. Reads are the larger half of item 6 by exposure and the
         // half with no rule at all yet, so the inventory is what the rule will be written from.
@@ -479,6 +482,8 @@ public final class ProtectedEntityWritesJob implements ApplicationJob {
         //   never rewritten. Observed from 2026-11-12, enforcing from 2026-11-20. See PushSubscriptionWritePolicy.
         // - and livestream support reports: a member reports as their own person, and undoes only their own report.
         //   Enforcing from the start (2026-12-07). See SupportReportWritePolicy.
+        // - and error reports: added, never changed, naming the caller's own person or nobody. Enforcing from the start
+        //   (2026-12-07). See ErrorWritePolicy.
         //
         // THREE RULES USED TO STAND HERE AND NO LONGER DO: an owner's email is their login, an email on
         // somebody else's account's person, and moving a person into another account. All three asked
@@ -507,7 +512,7 @@ public final class ProtectedEntityWritesJob implements ApplicationJob {
             new GrantTableWritePolicy(), new UnscopedWritePolicy(), new MailWritePolicy(), new BackofficeOnlyWritePolicy(),
             new ChatWritePolicy(), new MediaConsumptionWritePolicy(), new FrontOfficeTablesWritePolicy(),
             new LabelWritePolicy(), new VolunteerWritePolicy(), new PushSubscriptionWritePolicy(),
-            new SupportReportWritePolicy()));
+            new SupportReportWritePolicy(), new ErrorWritePolicy()));
         Console.log("🛡 Write authorization active on " + REQUIRED_OPERATIONS.size() + " entities and "
                     + REQUIRED_OPERATIONS_BY_FIELD.size() + " fields"
                     + (ENFORCED_ENTITIES.isEmpty() ? " — observing only, nothing is refused yet"
@@ -534,7 +539,9 @@ public final class ProtectedEntityWritesJob implements ApplicationJob {
                     + "; push subscriptions for the caller only — "
                     + (PushSubscriptionWritePolicy.ENFORCING ? "ENFORCING" : "observing only")
                     + "; support reports by their own person only — "
-                    + (SupportReportWritePolicy.ENFORCING ? "ENFORCING" : "observing only"));
+                    + (SupportReportWritePolicy.ENFORCING ? "ENFORCING" : "observing only")
+                    + "; error reports only added, as their own person — "
+                    + (ErrorWritePolicy.ENFORCING ? "ENFORCING" : "observing only"));
         // The read side says its own state for the same reason the three lines above say theirs, and it
         // did not on the day it started refusing: the only way to tell whether production was running the
         // enforcing build was to notice that the SAME jar had added MoneyAccount to the first line. That
