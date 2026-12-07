@@ -149,7 +149,7 @@ MoneyAccountType	bo	-
 MoneyFlow	bo	-	
 MoneyFlowPriority	bo	-	
 MoneyFlowType	bo	-	
-MoneyTransfer	fo	-	
+MoneyTransfer	bo	-	One row per payment attempt against a booking: amount, status, transaction ref, gateway response. fo until 2026-12-07, moved bo by the member row-scope plan (step 2) instead of being given a member rule, because no client but the back office reads it: the React front office has no MoneyTransfer statement and no query navigates into it (its only incoming FK is History.moneyTransfer, a bo root); /resume-payment and /pay-cart reach payments through PaymentService endpoints, server-side. A member therefore read 545k rows unscoped for no page at all.
 MultipleBooking	bo	-	
 News	public	-	
 Operation	public	-	
