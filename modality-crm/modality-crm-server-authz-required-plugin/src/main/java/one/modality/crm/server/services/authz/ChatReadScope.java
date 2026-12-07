@@ -146,7 +146,8 @@ final class ChatReadScope implements ClientReadScope.Provider, ClientScopeToken.
                || PersonReadScope.isEnforced(entityName)
                || DocumentReadScope.isEnforced(entityName)
                || HistoryReadScope.isEnforced(entityName)
-               || BookingLineReadScope.isEnforced(entityName);
+               || BookingLineReadScope.isEnforced(entityName)
+               || MemberRecordsReadScope.isEnforced(entityName);
     }
 
     /** Any root enforced, here or in a delegate: what the token and the refusal seam derive from. */
@@ -155,7 +156,8 @@ final class ChatReadScope implements ClientReadScope.Provider, ClientScopeToken.
                || PersonReadScope.enforcesAnything()
                || DocumentReadScope.enforcesAnything()
                || HistoryReadScope.enforcesAnything()
-               || BookingLineReadScope.enforcesAnything();
+               || BookingLineReadScope.enforcesAnything()
+               || MemberRecordsReadScope.enforcesAnything();
     }
 
     /** True while any root is still only reported — kept for the checks and the boot line. */
@@ -743,6 +745,12 @@ final class ChatReadScope implements ClientReadScope.Provider, ClientScopeToken.
                 // What hangs off a booking: the member's and the guest's own rows (and the lines of the
                 // room-mates whose room they own). The back office is not narrowed here yet.
                 return BookingLineReadScope.conditionDql(entityName, scopeToken);
+            case "Invitation":
+            case "SupportReport":
+            case "PushSubscriptionRecipient":
+                // Small tables a member reads about themselves: a party to the row is on the caller's
+                // account. PushSubscription is not here -- it has no owner, and is token-bound on its endpoint.
+                return MemberRecordsReadScope.conditionDql(entityName, scopeToken);
             default:
                 // Not a chat root: the entities this provider does not own, delegated rather than
                 // registered separately. See isEnforced above for why a second provider is not an option.

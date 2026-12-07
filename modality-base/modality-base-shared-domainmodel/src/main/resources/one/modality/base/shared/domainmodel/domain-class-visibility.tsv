@@ -165,7 +165,7 @@ Playlist	public	-
 Podcast	public	-	
 PolicyScope	public	-	
 Pool	bo	-	
-PushSubscription	fo	-	In FrontOfficeTablesWritePolicy.FRONT_OFFICE_ENTITIES.
+PushSubscription	fo	token	A device row with no owner column. The only front-office read is `where endpoint=$1` (use-push-subscription), by the push endpoint the browser holds, which is equality-only (ClientReadSecrets); TokenBoundReadPolicy binds every non-back-office read on it (2026-12-07) -- NOT a closure: any member holds an endpoint, so a second read of the table inside an endpoint-bound statement still reads it all; the closure is a server endpoint and `bo`. In FrontOfficeTablesWritePolicy.FRONT_OFFICE_ENTITIES.
 PushSubscriptionRecipient	fo	-	In FrontOfficeTablesWritePolicy.FRONT_OFFICE_ENTITIES.
 Rate	public	-	
 Recipient	bo	-	In FrontOfficeTablesWritePolicy.FRONT_OFFICE_ENTITIES.

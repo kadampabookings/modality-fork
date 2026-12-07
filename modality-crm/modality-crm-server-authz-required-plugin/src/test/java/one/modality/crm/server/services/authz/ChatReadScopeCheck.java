@@ -233,6 +233,42 @@ public class ChatReadScopeCheck {
               ChatReadScope.isEnforced("DocumentLine") && ChatReadScope.isEnforced("Attendance")
               && ChatReadScope.isEnforced("MediaConsumption"));
 
+        // ── Small tables a member reads about themselves: Invitation, SupportReport, PushSubscriptionRecipient ─
+        // Unscoped until 2026-12-07: a member counted 268 invitations, 95 support reports and 24 push
+        // recipients on staging. A party to the row is on the caller's account.
+        String mine = PersonReadScope.myAccountPersonIds();
+        check("a member reads the invitations they sent or received, as any person of their account",
+              "inviter in " + mine + " or invitee in " + mine, dql("Invitation", ChatReadScope.MEMBER));
+        check("a member reads the support reports of the people on their account",
+              "person in " + mine, dql("SupportReport", ChatReadScope.MEMBER));
+        String recipient = dql("PushSubscriptionRecipient", ChatReadScope.MEMBER);
+        check("a member reads the push recipients of the people on their account",
+              recipient.startsWith("person in " + mine + " or (person=null and ("));
+        // A row with no person is matched by address, and ONLY a proved one: the login or the owner's email,
+        // the line PushSubscriptionWritePolicy draws. A typed address (a member's, a booking's) never counts.
+        check("and a recipient with no person only by an address the account has PROVED",
+              recipient.contains("lower(email) in (select lower(username) from FrontendAccount where id=CALLER_ACCOUNT)")
+              && recipient.contains("lower(email) in (select lower(email) from Person where frontendAccount=CALLER_ACCOUNT and owner)")
+              && !recipient.substring(recipient.indexOf("person=null")).contains("person_email")
+              && !recipient.substring(recipient.indexOf("person=null")).contains("accountPerson"));
+        for (String entity : new String[] {"Invitation", "SupportReport", "PushSubscriptionRecipient"}) {
+            check("a guest reads no " + entity + " (the guest tier refuses it first)", ChatReadScope.NOTHING, dql(entity, ChatReadScope.GUEST));
+            check("a caller with no session reads no " + entity, ChatReadScope.NOTHING, dql(entity, ChatReadScope.ANONYMOUS));
+            check("the back office is not narrowed on " + entity + " by this change", dql(entity, ChatReadScope.BACKOFFICE) == null);
+            check("and nor is a platform super administrator", dql(entity, ChatReadScope.UNRESTRICTED) == null);
+        }
+        check("PushSubscription has no row scope: it has no owner, and is token-bound on its endpoint instead",
+              dql("PushSubscription", ChatReadScope.MEMBER) == null
+              && "endpoint".equals(TokenBoundReadPolicy.TOKEN_FIELD_BY_ROOT.get("PushSubscription")));
+        // ENFORCED on staging -- the other half of MemberRecordsReadScope's tripwire. The message names the
+        // branch on purpose, for the reason the History assertion above gives. Do not align it with prod's.
+        check("Invitation and PushSubscriptionRecipient are ENFORCED on staging",
+              ChatReadScope.isEnforced("Invitation") && ChatReadScope.isEnforced("PushSubscriptionRecipient"));
+        // HELD: the livestream support wizard counts every viewer's reports (use-livestream-support.ts), which
+        // the member rule would reduce to the viewer's own. Enforcing it waits for a per-issue count endpoint.
+        check("SupportReport is OBSERVED on staging, not enforced: its crowd count needs a server endpoint first",
+              !ChatReadScope.isEnforced("SupportReport"));
+
         // ── Everything else is untouched ─────────────────────────────────────────────────────────────────
         check("an entity no scope owns still has no rule", dql("Organization", ChatReadScope.MEMBER) == null);
         check("and an unknown scope scopes nothing, rather than guessing",
