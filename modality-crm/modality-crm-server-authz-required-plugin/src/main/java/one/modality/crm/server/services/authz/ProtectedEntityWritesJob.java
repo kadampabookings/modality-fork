@@ -477,6 +477,8 @@ public final class ProtectedEntityWritesJob implements ApplicationJob {
         //   LabelWritePolicy and VolunteerWritePolicy.
         // - and push subscriptions: a device subscribes for its own person, address and bookings, and its endpoint is
         //   never rewritten. Observed from 2026-11-12, enforcing from 2026-11-20. See PushSubscriptionWritePolicy.
+        // - and livestream support reports: a member reports as their own person, and undoes only their own report.
+        //   Enforcing from the start (2026-12-07). See SupportReportWritePolicy.
         //
         // THREE RULES USED TO STAND HERE AND NO LONGER DO: an owner's email is their login, an email on
         // somebody else's account's person, and moving a person into another account. All three asked
@@ -504,7 +506,8 @@ public final class ProtectedEntityWritesJob implements ApplicationJob {
         ClientSubmitGuard.registerWritePolicy(new ClientWritePolicies(
             new GrantTableWritePolicy(), new UnscopedWritePolicy(), new MailWritePolicy(), new BackofficeOnlyWritePolicy(),
             new ChatWritePolicy(), new MediaConsumptionWritePolicy(), new FrontOfficeTablesWritePolicy(),
-            new LabelWritePolicy(), new VolunteerWritePolicy(), new PushSubscriptionWritePolicy()));
+            new LabelWritePolicy(), new VolunteerWritePolicy(), new PushSubscriptionWritePolicy(),
+            new SupportReportWritePolicy()));
         Console.log("🛡 Write authorization active on " + REQUIRED_OPERATIONS.size() + " entities and "
                     + REQUIRED_OPERATIONS_BY_FIELD.size() + " fields"
                     + (ENFORCED_ENTITIES.isEmpty() ? " — observing only, nothing is refused yet"
@@ -529,7 +532,9 @@ public final class ProtectedEntityWritesJob implements ApplicationJob {
                     + "; volunteer tables as the public pages write them — "
                     + (VolunteerWritePolicy.ENFORCING ? "ENFORCING" : "observing only")
                     + "; push subscriptions for the caller only — "
-                    + (PushSubscriptionWritePolicy.ENFORCING ? "ENFORCING" : "observing only"));
+                    + (PushSubscriptionWritePolicy.ENFORCING ? "ENFORCING" : "observing only")
+                    + "; support reports by their own person only — "
+                    + (SupportReportWritePolicy.ENFORCING ? "ENFORCING" : "observing only"));
         // The read side says its own state for the same reason the three lines above say theirs, and it
         // did not on the day it started refusing: the only way to tell whether production was running the
         // enforcing build was to notice that the SAME jar had added MoneyAccount to the first line. That
