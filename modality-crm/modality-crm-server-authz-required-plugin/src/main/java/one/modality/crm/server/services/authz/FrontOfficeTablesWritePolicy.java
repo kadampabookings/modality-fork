@@ -31,8 +31,8 @@ import java.util.Set;
  * <p><b>Being on the list is not being safe.</b> This rule says only who may write a table at all. Whose rows a
  * member may write is each table's own rule: {@link ChatWritePolicy}, {@link MediaConsumptionWritePolicy},
  * {@link MailWritePolicy}, {@link LabelWritePolicy}, {@link VolunteerWritePolicy}, {@link PushSubscriptionWritePolicy},
- * {@link SupportReportWritePolicy} (2026-12-07, after a member could take over anybody's report by id). Error has no
- * such rule yet. And a listed table reaches past the list through
+ * {@link SupportReportWritePolicy} (2026-12-07, after a member could take over anybody's report by id),
+ * {@link ErrorWritePolicy} (2026-12-07). Every table on the list now has one. And a listed table reaches past the list through
  * the database: deleting a VolunteeringApplication cascades to the back office's volunteering_assignment and
  * volunteering_communication rows, and a Mail insert's triggers update its booking (security review, 2026-11-12).
  *
@@ -63,7 +63,7 @@ final class FrontOfficeTablesWritePolicy implements ClientSubmitGuard.WritePolic
         "Mail", "Recipient",
         // Viewing records - MediaConsumptionWritePolicy
         "MediaConsumption",
-        // Error reports (use-error-reporter.ts, signed out too; no row rule yet) and livestream support reports
+        // Error reports (use-error-reporter.ts, signed out too; ErrorWritePolicy) and livestream support reports
         // (SupportReportWritePolicy)
         "Error", "SupportReport",
         // The public volunteer application form. The answers to the coordinators' emailed links go through
