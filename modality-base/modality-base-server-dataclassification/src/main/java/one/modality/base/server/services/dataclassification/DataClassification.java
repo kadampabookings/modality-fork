@@ -56,11 +56,24 @@ public final class DataClassification {
         /** {@code REVIEW} in the file: the row exists and nobody has decided. It never means NO. */
         UNDECIDED,
         /** No row at all — for a column, usually a migration that did not update the classification. */
-        UNCLASSIFIED
+        UNCLASSIFIED,
+        /**
+         * {@code art10} in the file, and only on the special-category axis: criminal-offence data (UK GDPR
+         * Article 10). Not Article 9 special category, but at least as restricted, so a caller asking "is this
+         * special-category" must treat it as a yes — it is kept distinct because its lawful basis is not.
+         * Any other axis carrying it is a parse error.
+         */
+        ARTICLE_10
     }
 
-    /** What the staging anonymiser does to a column. The only axis that is complete for every row. */
-    public enum Disposition { ANONYMISED, TRUNCATED, KEPT, NOT_PII, UNCLASSIFIED }
+    /**
+     * What the staging anonymiser does to a column. The only axis that is complete for every row.
+     *
+     * <p>{@link #UNLISTED} is {@code unlisted} in the file: a row that exists so the column is classified on
+     * the other three axes, but that the anonymiser's manifest never carried and the generator does not emit.
+     * It is not a decision about anonymisation — the anonymiser's own check 3 decides what must be listed.
+     */
+    public enum Disposition { ANONYMISED, TRUNCATED, KEPT, NOT_PII, UNLISTED, UNCLASSIFIED }
 
     /** One row of the file. */
     public record Row(String table, String column, Answer personal, Answer specialCategory, Answer secret,
@@ -133,7 +146,7 @@ public final class DataClassification {
                     throw new IllegalStateException(RESOURCE + " line " + lineNumber + " has " + f.length
                         + " fields, expected at least 6: " + line);
                 Row row = new Row(normalise(f[0]), normalise(f[1]), answer(f[2], lineNumber),
-                    answer(f[3], lineNumber), answer(f[4], lineNumber), disposition(f[5], lineNumber),
+                    specialCategory(f[3], lineNumber), answer(f[4], lineNumber), disposition(f[5], lineNumber),
                     f.length > 6 ? f[6] : "");
                 map.put(row.table() + "." + row.column(), row);
             }
@@ -158,12 +171,17 @@ public final class DataClassification {
         }
     }
 
+    private static Answer specialCategory(String token, int lineNumber) {
+        return "art10".equals(token.trim()) ? Answer.ARTICLE_10 : answer(token, lineNumber);
+    }
+
     private static Disposition disposition(String token, int lineNumber) {
         switch (token.trim()) {
             case "anonymised": return Disposition.ANONYMISED;
             case "truncated": return Disposition.TRUNCATED;
             case "kept": return Disposition.KEPT;
             case "not-pii": return Disposition.NOT_PII;
+            case "unlisted": return Disposition.UNLISTED;
             default: throw new IllegalStateException(RESOURCE + " line " + lineNumber
                 + ": unknown anonymiser disposition '" + token + "'");
         }

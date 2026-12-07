@@ -179,9 +179,32 @@ final class PersonReadScope {
      * instead. Noted because a comment attached to the wrong constant is worse than none: it reads as
      * approval of whatever it happens to sit above.)
      */
-    static final String MY_ACCOUNT_PEOPLE =
-        "frontendAccount=CALLER_ACCOUNT"
-        + " or accountPerson in (select id from Person where frontendAccount=CALLER_ACCOUNT)";
+    static final String MY_ACCOUNT_PEOPLE = "id in " + myAccountPersonIds();
+
+    /**
+     * The ids of the people on the caller's account, as one subquery: {@code o} is each of the account's own
+     * rows (an index lookup on {@code frontend_account_id}), and {@code p} is that row itself or a row linked
+     * to it ({@code accountPerson}). The same two arms {@link #MY_ACCOUNT_PEOPLE} always had, and the same
+     * answer — counted equal on staging 2026-12-06 for a 3-booking and a 546-booking account.
+     *
+     * <h3>Why a join, and not the obvious {@code frontendAccount=X or accountPerson in (…)}</h3>
+     *
+     * <p>That was the rule until 2026-12-06, and Postgres cannot use an index for an {@code or} across two
+     * columns: it scanned all 60k persons and then, misjudging how few it would find, hash-joined whole
+     * tables behind it. Measured on staging for an ordinary 3-booking account: the account's bookings in
+     * 340 ms (warm), and the attendances chained through them in <b>13.3 s</b>. In this form the {@code or}
+     * sits on a join whose {@code o} side is already known, so each arm is an index probe ({@code person_pkey},
+     * {@code person_account_person_idx}): 3 bookings' attendances in 0.17 s, 546 bookings' in 0.39 s.
+     *
+     * <p>A {@code union} of the two arms is as fast, but DQL allows {@code union} only at the top of a
+     * statement, not inside {@code in (…)}. A comma join inside a scope rule needs no grammar change: the
+     * compiler's comma-join refusal is guarded by {@code isCompilingScopeCondition()}, because a
+     * server-authored rule is not a client read — clients still cannot send this shape.
+     */
+    static String myAccountPersonIds() {
+        return "(select p.id from Person p, Person o where o.frontendAccount=CALLER_ACCOUNT"
+            + " and (p.id=o.id or p.accountPerson=o.id))";
+    }
 
     /**
      * <h3>THE ARM THAT IS NOT HERE, and why — written 2026-11-29, withdrawn 2026-11-30</h3>

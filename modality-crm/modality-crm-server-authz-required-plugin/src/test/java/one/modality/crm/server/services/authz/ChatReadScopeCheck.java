@@ -100,10 +100,17 @@ public class ChatReadScopeCheck {
             for (String scope : new String[] {ChatReadScope.MEMBER, ChatReadScope.BACKOFFICE,
                                               ChatReadScope.GUEST}) {
                 String rule = dql(entity, scope);
+                // The account subquery is a comma join, `from Person p, Person o`, so it carries ALIAS
+                // qualifiers (p.id, o.frontendAccount) that this text test cannot tell from a path. It is
+                // removed whole, as the granted-events subquery is above; that it navigates nowhere is
+                // proved where it can be — compiled through the injection path, whose join-count guard
+                // throws on a navigating rule, by scripts/checks/account-read-scope.
+                String outsideAccountSubquery = rule == null ? null
+                    : rule.replace(PersonReadScope.myAccountPersonIds(), "");
                 // Non-null is part of the assertion: both roots now have a rule under both scopes, so a
                 // null here is a rule that has gone missing rather than a rule that has no paths.
                 check("a rule exists and takes no path (" + entity + "/" + scope + ")",
-                      rule != null && !rule.matches(".*\\b[a-z][A-Za-z]*\\.[a-z].*"));
+                      rule != null && !outsideAccountSubquery.matches(".*\\b[a-z][A-Za-z]*\\.[a-z].*"));
             }
 
         // ── The guest arm (2026-11-29) ───────────────────────────────────────────────────────────────────
@@ -257,17 +264,24 @@ public class ChatReadScopeCheck {
         // BOOKINGS in one direction; it says nothing about either party reading the other's record.
         // The question is answered by a server endpoint instead. See PersonReadScope, "THE ARM THAT IS
         // NOT HERE", and the security review of 2026-11-29.
-        String myAccountPeople = "frontendAccount=CALLER_ACCOUNT"
-            + " or accountPerson in (select id from Person where frontendAccount=CALLER_ACCOUNT)";
+        // A comma JOIN since 2026-12-06, not `frontendAccount=X or accountPerson in (...)`: same two arms,
+        // same answer, but that `or` cannot use an index and cost 13.3 s on the attendances of a 3-booking
+        // account (0.17 s now). See PersonReadScope.myAccountPersonIds. The old text must not come back.
+        String myAccountPersonIds = "(select p.id from Person p, Person o where o.frontendAccount=CALLER_ACCOUNT"
+            + " and (p.id=o.id or p.accountPerson=o.id))";
+        String myAccountPeople = "id in " + myAccountPersonIds;
         check("a member reads the people on their own account, and only those",
               myAccountPeople, dql("Person", ChatReadScope.MEMBER));
+        for (String entity : new String[] {"Person", "Document"})
+            check("and no member rule is the unindexable `frontendAccount=… or accountPerson in` (" + entity + ")",
+                  !String.valueOf(dql(entity, ChatReadScope.MEMBER)).contains("or accountPerson in"));
         // Asserted as a SHAPE rather than as the withdrawn text, so a rephrasing of the same idea fails
         // too: no member rule may reach a person by following a link OUT of the caller's own rows.
         for (String entity : new String[] {"Person", "Document"})
             check("no member rule follows a link out of the caller's own rows (" + entity + ")",
                   !String.valueOf(dql(entity, ChatReadScope.MEMBER)).contains("select accountPerson from"));
         check("and the Document member rule is still exactly the two-armed account rule",
-              "person in (select id from Person where " + myAccountPeople + ")",
+              "person in " + myAccountPersonIds,
               dql("Document", ChatReadScope.MEMBER));
 
         // THE ARM THAT WOULD FAIL SILENTLY. Most production grants are organisation-wide, and such a grant
@@ -300,8 +314,8 @@ public class ChatReadScopeCheck {
         check("Document is NOT enforced on prod \u2014 see DocumentReadScope before changing this",
               !ChatReadScope.isEnforced("Document"));
         check("a member reads the bookings of the people on their own account",
-              "person in (select id from Person where frontendAccount=CALLER_ACCOUNT"
-            + " or accountPerson in (select id from Person where frontendAccount=CALLER_ACCOUNT))",
+              "person in (select p.id from Person p, Person o where o.frontendAccount=CALLER_ACCOUNT"
+            + " and (p.id=o.id or p.accountPerson=o.id))",
               dql("Document", ChatReadScope.MEMBER));
         // Document.event is a foreign key on the row, so this needs no subquery over people and no
         // exists: 49 ms for organisation 1 against 997 ms for the Person rule over the same grant.
