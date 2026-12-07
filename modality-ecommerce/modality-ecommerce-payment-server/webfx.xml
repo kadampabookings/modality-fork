@@ -15,6 +15,7 @@
     <providers>
         <provider interface="one.modality.ecommerce.payment.spi.PaymentServiceProvider">one.modality.ecommerce.payment.spi.impl.server.ServerPaymentServiceProvider</provider>
         <provider interface="dev.webfx.platform.boot.spi.ApplicationJob">one.modality.ecommerce.payment.spi.impl.server.UnknownPaymentOutcomeJob</provider>
+        <provider interface="dev.webfx.stack.com.bus.call.spi.BusCallEndpoint">one.modality.ecommerce.payment.spi.impl.server.CartPendingBookingsEndpoint</provider>
     </providers>
 
 </project>

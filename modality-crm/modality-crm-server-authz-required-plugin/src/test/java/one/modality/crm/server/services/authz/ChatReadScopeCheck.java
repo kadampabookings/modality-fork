@@ -195,6 +195,77 @@ public class ChatReadScopeCheck {
         check("History is OBSERVED on prod, not enforced: flipping it must come back through this check",
               !ChatReadScope.isEnforced("History"));
 
+        // ── What hangs off a booking: DocumentLine, Attendance, MediaConsumption ─────────────────────────
+        // Unscoped until 2026-12-07: a member counted every line (1.39M), attendance day (6.7M) and play
+        // record (416k) on staging. The member's own rows, plus the lines whose ROOM the member owns.
+        String myDocs = "(select id from Document where person in " + PersonReadScope.myAccountPersonIds() + ")";
+        check("a member reads their own lines and the lines of the room-mates whose room they own",
+              "id in (select l.id from DocumentLine l, DocumentLine m where m.document in " + myDocs
+              + " and (l.id=m.id or l.share_mate_ownerDocumentLine=m.id))",
+              dql("DocumentLine", ChatReadScope.MEMBER));
+        check("a member reads the attendance of their own lines only",
+              "documentLine in (select id from DocumentLine where document in " + myDocs + ")",
+              dql("Attendance", ChatReadScope.MEMBER));
+        check("a member reads the play state of their own attendance only",
+              "attendance in (select id from Attendance where documentLine in (select id from DocumentLine where document in "
+              + myDocs + "))",
+              dql("MediaConsumption", ChatReadScope.MEMBER));
+        // THE OR TRAP, asserted as the absence of the shape: `document in (...) or share_mate_ownerDocumentLine
+        // in (...)` timed out at 60 s for the heaviest staging account. The room-mate half is a join.
+        check("the room-mate half is a join on the member's own line, never an `or` across two columns",
+              !dql("DocumentLine", ChatReadScope.MEMBER).contains(") or share_mate_ownerDocumentLine in"));
+        // A guest is keyed on the cart its link names, for the reason the guest Document rule gives.
+        for (String entity : new String[] {"DocumentLine", "Attendance"})
+            check("a guest's " + entity + " is keyed on the cart, never on an account or an address",
+                  dql(entity, ChatReadScope.GUEST).contains("uuid = CALLER_CART_UUID")
+                  && !dql(entity, ChatReadScope.GUEST).contains("CALLER_ACCOUNT")
+                  && !dql(entity, ChatReadScope.GUEST).contains("email"));
+        check("a guest reads no play state (the guest tier refuses the class first)",
+              ChatReadScope.NOTHING, dql("MediaConsumption", ChatReadScope.GUEST));
+        for (String entity : new String[] {"DocumentLine", "Attendance", "MediaConsumption"}) {
+            check("a caller with no session reads no " + entity, ChatReadScope.NOTHING, dql(entity, ChatReadScope.ANONYMOUS));
+            check("the back office is not narrowed on " + entity + " by this change", dql(entity, ChatReadScope.BACKOFFICE) == null);
+            check("and nor is a platform super administrator", dql(entity, ChatReadScope.UNRESTRICTED) == null);
+        }
+        // NOT enforced on prod -- the other half of BookingLineReadScope's tripwire. The message names the
+        // branch on purpose, for the reason the History assertion above gives. Do not align it with staging's.
+        check("DocumentLine, Attendance and MediaConsumption are NOT enforced on prod \u2014 see BookingLineReadScope before changing this",
+              !ChatReadScope.isEnforced("DocumentLine") && !ChatReadScope.isEnforced("Attendance")
+              && !ChatReadScope.isEnforced("MediaConsumption"));
+
+        // ── Small tables a member reads about themselves: Invitation, SupportReport, PushSubscriptionRecipient ─
+        // Unscoped until 2026-12-07: a member counted 268 invitations, 95 support reports and 24 push
+        // recipients on staging. A party to the row is on the caller's account.
+        String mine = PersonReadScope.myAccountPersonIds();
+        check("a member reads the invitations they sent or received, as any person of their account",
+              "inviter in " + mine + " or invitee in " + mine, dql("Invitation", ChatReadScope.MEMBER));
+        check("a member reads the support reports of the people on their account",
+              "person in " + mine, dql("SupportReport", ChatReadScope.MEMBER));
+        String recipient = dql("PushSubscriptionRecipient", ChatReadScope.MEMBER);
+        check("a member reads the push recipients of the people on their account",
+              recipient.startsWith("person in " + mine + " or (person=null and ("));
+        // A row with no person is matched by address, and ONLY a proved one: the login or the owner's email,
+        // the line PushSubscriptionWritePolicy draws. A typed address (a member's, a booking's) never counts.
+        check("and a recipient with no person only by an address the account has PROVED",
+              recipient.contains("lower(email) in (select lower(username) from FrontendAccount where id=CALLER_ACCOUNT)")
+              && recipient.contains("lower(email) in (select lower(email) from Person where frontendAccount=CALLER_ACCOUNT and owner)")
+              && !recipient.substring(recipient.indexOf("person=null")).contains("person_email")
+              && !recipient.substring(recipient.indexOf("person=null")).contains("accountPerson"));
+        for (String entity : new String[] {"Invitation", "SupportReport", "PushSubscriptionRecipient"}) {
+            check("a guest reads no " + entity + " (the guest tier refuses it first)", ChatReadScope.NOTHING, dql(entity, ChatReadScope.GUEST));
+            check("a caller with no session reads no " + entity, ChatReadScope.NOTHING, dql(entity, ChatReadScope.ANONYMOUS));
+            check("the back office is not narrowed on " + entity + " by this change", dql(entity, ChatReadScope.BACKOFFICE) == null);
+            check("and nor is a platform super administrator", dql(entity, ChatReadScope.UNRESTRICTED) == null);
+        }
+        check("PushSubscription has no row scope: it has no owner, and is `bo` instead (its lookup is an endpoint)",
+              dql("PushSubscription", ChatReadScope.MEMBER) == null
+              && !TokenBoundReadPolicy.TOKEN_FIELD_BY_ROOT.containsKey("PushSubscription"));
+        // NOT enforced on prod -- the other half of MemberRecordsReadScope's tripwire. The message names the
+        // branch on purpose, for the reason the History assertion above gives. Do not align it with staging's.
+        check("Invitation, SupportReport and PushSubscriptionRecipient are NOT enforced on prod \u2014 see MemberRecordsReadScope before changing this",
+              !ChatReadScope.isEnforced("Invitation") && !ChatReadScope.isEnforced("SupportReport")
+              && !ChatReadScope.isEnforced("PushSubscriptionRecipient"));
+
         // ── Everything else is untouched ─────────────────────────────────────────────────────────────────
         check("an entity no scope owns still has no rule", dql("Organization", ChatReadScope.MEMBER) == null);
         check("and an unknown scope scopes nothing, rather than guessing",

@@ -149,7 +149,7 @@ MoneyAccountType	bo	-
 MoneyFlow	bo	-	
 MoneyFlowPriority	bo	-	
 MoneyFlowType	bo	-	
-MoneyTransfer	fo	-	
+MoneyTransfer	bo	-	One row per payment attempt against a booking: amount, status, transaction ref, gateway response. fo until 2026-12-07, moved bo by the member row-scope plan (step 2) instead of being given a member rule, because no client but the back office reads it: the React front office has no MoneyTransfer statement and no query navigates into it (its only incoming FK is History.moneyTransfer, a bo root); /resume-payment and /pay-cart reach payments through PaymentService endpoints, server-side. A member therefore read 545k rows unscoped for no page at all.
 MultipleBooking	bo	-	
 News	public	-	
 Operation	public	-	
@@ -165,7 +165,7 @@ Playlist	public	-
 Podcast	public	-	
 PolicyScope	public	-	
 Pool	bo	-	
-PushSubscription	fo	-	In FrontOfficeTablesWritePolicy.FRONT_OFFICE_ENTITIES.
+PushSubscription	bo	-	A device row with no owner column, so no row scope can say whose it is. Its one front-office read -- the row id for the endpoint the browser holds, before refreshing its keys or deleting it -- is PushSubscriptionIdEndpoint since 2026-12-07 (it was `where endpoint=$1` in use-push-subscription, token-bound that morning, which was NOT a closure). In FrontOfficeTablesWritePolicy.FRONT_OFFICE_ENTITIES: the client still WRITES it, under PushSubscriptionWritePolicy.
 PushSubscriptionRecipient	fo	-	In FrontOfficeTablesWritePolicy.FRONT_OFFICE_ENTITIES.
 Rate	public	-	
 Recipient	bo	-	In FrontOfficeTablesWritePolicy.FRONT_OFFICE_ENTITIES.
