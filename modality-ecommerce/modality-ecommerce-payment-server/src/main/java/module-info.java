@@ -11,12 +11,14 @@ module modality.ecommerce.payment.server {
     requires modality.ecommerce.history.server;
     requires modality.ecommerce.payment;
     requires modality.ecommerce.payment.server.gateway;
+    requires webfx.platform.ast;
     requires webfx.platform.async;
     requires webfx.platform.boot;
     requires webfx.platform.console;
     requires webfx.platform.scheduler;
     requires webfx.platform.service;
     requires webfx.platform.util;
+    requires webfx.stack.com.bus.call;
     requires webfx.stack.db.query;
     requires webfx.stack.orm.datasourcemodel.service;
     requires webfx.stack.orm.entity;
@@ -31,6 +33,7 @@ module modality.ecommerce.payment.server {
 
     // Provided services
     provides dev.webfx.platform.boot.spi.ApplicationJob with one.modality.ecommerce.payment.spi.impl.server.UnknownPaymentOutcomeJob;
+    provides dev.webfx.stack.com.bus.call.spi.BusCallEndpoint with one.modality.ecommerce.payment.spi.impl.server.CartPendingBookingsEndpoint;
     provides one.modality.ecommerce.payment.spi.PaymentServiceProvider with one.modality.ecommerce.payment.spi.impl.server.ServerPaymentServiceProvider;
 
 }
