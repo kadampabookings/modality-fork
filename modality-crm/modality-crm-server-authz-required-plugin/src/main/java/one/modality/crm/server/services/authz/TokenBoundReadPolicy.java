@@ -38,15 +38,12 @@ import java.util.Map;
  * whether a second select over the same table is present. Closing that needs the two pages off the generic
  * read endpoint (server endpoints by token, the classes re-declared {@code bo}) — the follow-up.
  *
- * <p><b>{@code PushSubscription}</b> joined on 2026-12-07: a member counted every device row (endpoint
- * hidden, but language, time zone, user agent and last-seen of every subscribed browser). It is read only by
- * its endpoint, so it is bound on that the way the volunteer pages are bound on their tokens. <b>It is weaker
- * here than for the volunteer tables, and it is NOT a closure</b> (security review, 2026-12-07): the gap
- * above needs a VALID token, and a volunteer token is issued by staff, but every member's browser holds a
- * push endpoint and may insert one of its own choosing. So {@code select (select count(1) from
- * PushSubscription) from PushSubscription where endpoint=$1} still reads the table. What this buys is that
- * the plain whole-table read is refused. The closure is the same as above: the browser's lookup moved to a
- * server endpoint and the class re-declared {@code bo}.
+ * <p><b>{@code PushSubscription} is no longer here</b>, and that is its closure. It was bound on its
+ * {@code endpoint} for a few hours on 2026-12-07, which refused the plain whole-table read but was NOT a
+ * closure: every member's browser holds an endpoint, so a second read of the table inside an endpoint-bound
+ * statement still read it all. The browser's one lookup (the row id for its own endpoint) moved to
+ * {@code PushSubscriptionIdEndpoint} the same day, and the class is declared {@code bo}: no front-office
+ * statement reaches it at all.
  *
  * <p>Who it claims: every client-origin caller that is not effectively back office — no session, guest,
  * member alike. The back office reads these tables in full, under its tier and grants.
@@ -67,17 +64,12 @@ final class TokenBoundReadPolicy implements ProtectedEntityReadRegistry.ReadPoli
      */
     static final Map<String, String> TOKEN_FIELD_BY_ROOT = Map.of(
         "VolunteeringApplication", "arrivalConfirmationToken",
-        "VolunteeringDateProposal", "actionToken",
-        // A device row with no owner column, so no row scope can say whose it is. The browser looks its own
-        // subscription up by the push endpoint it holds (use-push-subscription: `where endpoint=$1`), which is
-        // equality-only (ClientReadSecrets) -- so the endpoint is its token. NOT a closure: see the class note.
-        "PushSubscription", "endpoint");
+        "VolunteeringDateProposal", "actionToken");
 
     /** The SQL tables of those classes, as the compiler names them in {@code touchedTables}. */
     static final Map<String, String> ROOT_BY_TABLE = Map.of(
         "volunteering_application", "VolunteeringApplication",
-        "volunteering_date_proposal", "VolunteeringDateProposal",
-        "push_subscription", "PushSubscription");
+        "volunteering_date_proposal", "VolunteeringDateProposal");
 
     @Override
     public String refusalReason(ProtectedEntityReadRegistry.ReadRequest request) {

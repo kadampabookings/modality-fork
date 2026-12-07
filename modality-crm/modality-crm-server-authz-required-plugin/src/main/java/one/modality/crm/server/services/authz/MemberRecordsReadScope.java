@@ -34,12 +34,11 @@ import java.util.Set;
  *       login — the same line the write policy draws, so a typed address never reads somebody's rows.</li>
  * </ul>
  *
- * <p>{@code PushSubscription} is NOT here: a device row has no owner column. It is token-bound on its
- * {@code endpoint} instead ({@link TokenBoundReadPolicy}), which refuses the plain whole-table read and is NOT
- * a closure — see that class. A row rule through the recipient rows was considered and rejected: the
- * endpoint is UNIQUE, so a device row the member cannot see (another account signed in on the same browser,
- * a subscription with no recipient left) makes the browser's re-insert fail and the member can never
- * subscribe again. The closure is a server endpoint for the lookup, with the class re-declared {@code bo}.
+ * <p>{@code PushSubscription} is NOT here: a device row has no owner column, so no row rule can say whose it is.
+ * A row rule through the recipient rows was considered and rejected: the endpoint is UNIQUE, so a device row
+ * the member cannot see (another account signed in on the same browser, a subscription with no recipient left)
+ * makes the browser's re-insert fail and the member can never subscribe again. Instead the browser's one
+ * lookup is a server endpoint ({@code PushSubscriptionIdEndpoint}) and the class is declared {@code bo}.
  *
  * <h3>The livestream crowd count</h3>
  *

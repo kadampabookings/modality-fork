@@ -257,9 +257,9 @@ public class ChatReadScopeCheck {
             check("the back office is not narrowed on " + entity + " by this change", dql(entity, ChatReadScope.BACKOFFICE) == null);
             check("and nor is a platform super administrator", dql(entity, ChatReadScope.UNRESTRICTED) == null);
         }
-        check("PushSubscription has no row scope: it has no owner, and is token-bound on its endpoint instead",
+        check("PushSubscription has no row scope: it has no owner, and is `bo` instead (its lookup is an endpoint)",
               dql("PushSubscription", ChatReadScope.MEMBER) == null
-              && "endpoint".equals(TokenBoundReadPolicy.TOKEN_FIELD_BY_ROOT.get("PushSubscription")));
+              && !TokenBoundReadPolicy.TOKEN_FIELD_BY_ROOT.containsKey("PushSubscription"));
         // ENFORCED on staging -- the other half of MemberRecordsReadScope's tripwire. The message names the
         // branch on purpose, for the reason the History assertion above gives. Do not align it with prod's.
         // SupportReport joined them once the livestream crowd count moved to LivestreamSupportCountsEndpoint.

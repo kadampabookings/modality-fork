@@ -36,3 +36,4 @@ one.modality.crm.server.person.MembersWithOwnAccountEndpoint
 one.modality.crm.server.person.AuthorizedMemberLinksEndpoint
 one.modality.crm.server.person.LivestreamSupportCountsEndpoint
 one.modality.crm.server.person.ClaimableBookingsEndpoint
+one.modality.crm.server.person.PushSubscriptionIdEndpoint
