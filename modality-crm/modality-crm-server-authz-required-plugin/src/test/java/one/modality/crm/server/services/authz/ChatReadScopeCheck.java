@@ -195,6 +195,44 @@ public class ChatReadScopeCheck {
         check("History is OBSERVED on staging, not enforced: flipping it must come back through this check",
               !ChatReadScope.isEnforced("History"));
 
+        // ── What hangs off a booking: DocumentLine, Attendance, MediaConsumption ─────────────────────────
+        // Unscoped until 2026-12-07: a member counted every line (1.39M), attendance day (6.7M) and play
+        // record (416k) on staging. The member's own rows, plus the lines whose ROOM the member owns.
+        String myDocs = "(select id from Document where person in " + PersonReadScope.myAccountPersonIds() + ")";
+        check("a member reads their own lines and the lines of the room-mates whose room they own",
+              "id in (select l.id from DocumentLine l, DocumentLine m where m.document in " + myDocs
+              + " and (l.id=m.id or l.share_mate_ownerDocumentLine=m.id))",
+              dql("DocumentLine", ChatReadScope.MEMBER));
+        check("a member reads the attendance of their own lines only",
+              "documentLine in (select id from DocumentLine where document in " + myDocs + ")",
+              dql("Attendance", ChatReadScope.MEMBER));
+        check("a member reads the play state of their own attendance only",
+              "attendance in (select id from Attendance where documentLine in (select id from DocumentLine where document in "
+              + myDocs + "))",
+              dql("MediaConsumption", ChatReadScope.MEMBER));
+        // THE OR TRAP, asserted as the absence of the shape: `document in (...) or share_mate_ownerDocumentLine
+        // in (...)` timed out at 60 s for the heaviest staging account. The room-mate half is a join.
+        check("the room-mate half is a join on the member's own line, never an `or` across two columns",
+              !dql("DocumentLine", ChatReadScope.MEMBER).contains(") or share_mate_ownerDocumentLine in"));
+        // A guest is keyed on the cart its link names, for the reason the guest Document rule gives.
+        for (String entity : new String[] {"DocumentLine", "Attendance"})
+            check("a guest's " + entity + " is keyed on the cart, never on an account or an address",
+                  dql(entity, ChatReadScope.GUEST).contains("uuid = CALLER_CART_UUID")
+                  && !dql(entity, ChatReadScope.GUEST).contains("CALLER_ACCOUNT")
+                  && !dql(entity, ChatReadScope.GUEST).contains("email"));
+        check("a guest reads no play state (the guest tier refuses the class first)",
+              ChatReadScope.NOTHING, dql("MediaConsumption", ChatReadScope.GUEST));
+        for (String entity : new String[] {"DocumentLine", "Attendance", "MediaConsumption"}) {
+            check("a caller with no session reads no " + entity, ChatReadScope.NOTHING, dql(entity, ChatReadScope.ANONYMOUS));
+            check("the back office is not narrowed on " + entity + " by this change", dql(entity, ChatReadScope.BACKOFFICE) == null);
+            check("and nor is a platform super administrator", dql(entity, ChatReadScope.UNRESTRICTED) == null);
+        }
+        // ENFORCED on staging -- the other half of BookingLineReadScope's tripwire. The message names the
+        // branch on purpose, for the reason the History assertion above gives. Do not align it with prod's.
+        check("DocumentLine, Attendance and MediaConsumption are ENFORCED on staging",
+              ChatReadScope.isEnforced("DocumentLine") && ChatReadScope.isEnforced("Attendance")
+              && ChatReadScope.isEnforced("MediaConsumption"));
+
         // ── Everything else is untouched ─────────────────────────────────────────────────────────────────
         check("an entity no scope owns still has no rule", dql("Organization", ChatReadScope.MEMBER) == null);
         check("and an unknown scope scopes nothing, rather than guessing",
