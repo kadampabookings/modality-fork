@@ -220,6 +220,22 @@ final class MemberClaimRules {
                         .map(owners -> reply(members, owners))));
     }
 
+    /**
+     * The ids of the rows this caller may claim — the set {@link #offers} shows, without the names.
+     *
+     * <p>For {@link ClaimableBookingsEndpoint}, which needs the rows to read their bookings and must derive
+     * them the same way, from the caller's own address, rather than take them from the caller. No address
+     * means nothing to claim (empty), not a refusal: the card simply does not appear.
+     *
+     * @param callerAccountId the caller's account, from the principal — never from the argument
+     */
+    static Future<List<Object>> claimableIds(Object callerAccountId) {
+        return address(callerAccountId)
+            .compose(address -> address == null || address.isBlank()
+                ? Future.succeededFuture(new ArrayList<>())
+                : claimable(address, callerAccountId, new ArrayList<>()));
+    }
+
     /** The owner rows of the accounts {@link #OFFER_SQL} just found — derived, never asked for. */
     private static Future<QueryResult> owners(QueryResult members) {
         List<Object> accountIds = new ArrayList<>();

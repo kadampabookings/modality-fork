@@ -47,13 +47,11 @@ import java.util.Set;
  *
  * <h3>What this does not cover, found by the trace</h3>
  *
- * <p><b>The claim card</b> ({@code claimable-members.ts}, "bookings someone else made for you") reads the
- * lines of member rows in OTHER accounts, by person ids the server's {@code claimableMembers()} returned.
- * No member rule can allow that without allowing any member to read any booking, so it needs a server
- * endpoint of its own. It is already blank wherever {@code Document} is enforced — the statement joins
- * {@code dl.document.person}, and the Document rule drops the row at that join — so enforcing these roots
- * does not change it on staging. On production, where Document is held, it still works, and stays working
- * for as long as these roots are held there too.
+ * <p><b>The claim card</b> ("bookings someone else made for you") reads the lines of member rows in OTHER
+ * accounts. No member rule can allow that without allowing any member to read any booking, so since
+ * 2026-12-07 it reads them through {@code ClaimableBookingsEndpoint} (person plugin), which derives the rows
+ * from the caller's own sign-in address and returns per-booking facts, no amounts. Until then it was a client
+ * statement this scope left blank.
  *
  * <p>Reads that reach a line by NAVIGATION rather than by rooting at it, for the reason recorded on
  * {@link PersonReadScope}: a select-list navigation outer-joins and NULLs its columns rather than dropping
