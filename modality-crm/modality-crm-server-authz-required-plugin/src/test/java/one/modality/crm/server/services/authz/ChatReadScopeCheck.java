@@ -262,12 +262,10 @@ public class ChatReadScopeCheck {
               && "endpoint".equals(TokenBoundReadPolicy.TOKEN_FIELD_BY_ROOT.get("PushSubscription")));
         // ENFORCED on staging -- the other half of MemberRecordsReadScope's tripwire. The message names the
         // branch on purpose, for the reason the History assertion above gives. Do not align it with prod's.
-        check("Invitation and PushSubscriptionRecipient are ENFORCED on staging",
-              ChatReadScope.isEnforced("Invitation") && ChatReadScope.isEnforced("PushSubscriptionRecipient"));
-        // HELD: the livestream support wizard counts every viewer's reports (use-livestream-support.ts), which
-        // the member rule would reduce to the viewer's own. Enforcing it waits for a per-issue count endpoint.
-        check("SupportReport is OBSERVED on staging, not enforced: its crowd count needs a server endpoint first",
-              !ChatReadScope.isEnforced("SupportReport"));
+        // SupportReport joined them once the livestream crowd count moved to LivestreamSupportCountsEndpoint.
+        check("Invitation, SupportReport and PushSubscriptionRecipient are ENFORCED on staging",
+              ChatReadScope.isEnforced("Invitation") && ChatReadScope.isEnforced("SupportReport")
+              && ChatReadScope.isEnforced("PushSubscriptionRecipient"));
 
         // ── Everything else is untouched ─────────────────────────────────────────────────────────────────
         check("an entity no scope owns still has no rule", dql("Organization", ChatReadScope.MEMBER) == null);

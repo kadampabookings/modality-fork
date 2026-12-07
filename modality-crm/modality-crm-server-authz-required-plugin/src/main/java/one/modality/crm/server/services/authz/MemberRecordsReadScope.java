@@ -25,7 +25,8 @@ import java.util.Set;
  *   <li><b>Invitation</b> — {@code inviter=$1} or {@code invitee=$1} on /members, and {@code token=$1} on the
  *       e-mail link page, opened by the invitee. The rule admits a row when EITHER party is on the account.
  *       An {@code or} across two columns, accepted here because the table is a few hundred rows.</li>
- *   <li><b>SupportReport</b> — {@code person=$1 and event=$2} in the support chat.</li>
+ *   <li><b>SupportReport</b> — {@code person=$1 and event=$2} in the support chat, and the livestream support
+ *       wizard's own reports ({@code use-livestream-support.ts}, {@code scheduledItem=$1 … and person=$3}).</li>
  *   <li><b>PushSubscriptionRecipient</b> — {@code email=$1 and document=$2} / {@code context=$2}, the
  *       caller's own address. The row's {@code person} is the caller's own whenever it is set
  *       ({@link PushSubscriptionWritePolicy}); all 24 rows on staging carry one. A row with NO person is
@@ -40,16 +41,14 @@ import java.util.Set;
  * a subscription with no recipient left) makes the browser's re-insert fail and the member can never
  * subscribe again. The closure is a server endpoint for the lookup, with the class re-declared {@code bo}.
  *
- * <h3>What is held back</h3>
+ * <h3>The livestream crowd count</h3>
  *
- * <p><b>SupportReport is written but OBSERVED</b>, logged as WOULD SCOPE. Found by the security review
- * (2026-12-07) after the trace missed it: the livestream support wizard
- * ({@code use-livestream-support.ts}) reads EVERY active report on the scheduled item, through
+ * <p>Found by the security review (2026-12-07) after the trace missed it: the livestream support wizard used to
+ * read EVERY active report on the scheduled item, {@code person.id} included, through
  * {@code useReactiveQuery({entity: 'SupportReport'})} rather than a {@code from SupportReport} string, to show
- * "N people reporting" and "you, with N others". The member rule would reduce that to the viewer's own
- * reports. It needs a server endpoint returning per-issue counts (no persons) before this root can be
- * enforced. It does read {@code person.id} of every reporter today, which is the disclosure the endpoint
- * removes.
+ * "N people reporting". SupportReport was held OBSERVED until that count came from somewhere else; it now comes
+ * from {@code LivestreamSupportCountsEndpoint} (numbers per issue, no persons), the wizard reads only the
+ * viewer's own reports, and the root is enforced.
  *
  * <p><b>A guest and a caller with no session read NOTHING</b>: the tiers refuse all three classes to both
  * already, and NOTHING keeps that true if a tier is ever loosened. <b>The back office is not narrowed</b>
@@ -67,14 +66,14 @@ import java.util.Set;
 final class MemberRecordsReadScope {
 
     /**
-     * Enforced on staging, except {@code SupportReport}, which is OBSERVED: see "What is held back" above.
+     * Enforced on staging, all three roots.
      * <b>The trailing marker is a TRIPWIRE</b>, the design {@link HistoryReadScope}
      * documents: this file reaches {@code prod} first with an empty set and a {@code prod:} marker, so the
      * line exists on both branches and differs, and a merge that carries a change to it conflicts instead of
      * enforcing these roots silently inside an unrelated release. Resolve it by keeping the receiving
      * branch's line, unless enforcing on production is the decision being taken.
      */
-    private static final Set<String> ENFORCED_ROOTS = Set.of("Invitation", "PushSubscriptionRecipient"); // staging: enforcing — see the TRIPWIRE note above
+    private static final Set<String> ENFORCED_ROOTS = Set.of("Invitation", "SupportReport", "PushSubscriptionRecipient"); // staging: enforcing — see the TRIPWIRE note above
 
     static boolean isEnforced(String entityName) {
         return ENFORCED_ROOTS.contains(entityName);
