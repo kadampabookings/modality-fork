@@ -56,7 +56,6 @@
   },
   "AuthorizationRole": {
     "id": 97,
-    "label": "Label",
     "name": "string"
   },
   "AuthorizationRoleOperation": {
@@ -698,7 +697,6 @@
     "quantity": "integer",
     "rate": "Rate",
     "read": "boolean",
-    "rentYearMonth": "Temporal.PlainYearMonth",
     "reserved": "boolean",
     "resource": "Resource",
     "resourceConfiguration": "ResourceConfiguration",
@@ -1016,7 +1014,6 @@
   },
   "History": {
     "id": 73,
-    "action": "string",
     "changes": "string",
     "comment": "string",
     "date": "Temporal.Instant",
@@ -1407,7 +1404,6 @@
   "MoneyAccount": {
     "id": 53,
     "applePayEnabled": "boolean",
-    "bankSystemAccount": "string",
     "closed": "boolean",
     "currency": "Currency",
     "event": "Event",
@@ -1420,7 +1416,6 @@
     "name": "string",
     "organization": "Organization",
     "preferredForOnline": "boolean",
-    "thirdParty": "string",
     "type": "MoneyAccountType"
   },
   "MoneyAccountType": {
@@ -1541,8 +1536,6 @@
     "imageUrl": "string",
     "lang": "string",
     "linkUrl": "string",
-    "teacher": "Teacher",
-    "teachingTopic": "Topic",
     "title": "string",
     "topic": "Topic",
     "withVideos": "boolean"
@@ -1610,7 +1603,6 @@
     "street": "string",
     "supportEmail": "string",
     "teachingsDayTicketItem": "Item",
-    "termsUrlLabel": "Label",
     "timezone": "string",
     "type": "OrganizationType"
   },
@@ -1625,7 +1617,6 @@
   "PassTemplate": {
     "id": 150,
     "createdAt": "Temporal.PlainDate",
-    "createdBy": "Person",
     "design": "string",
     "modifiedAt": "Temporal.PlainDate",
     "name": "string",
@@ -1994,7 +1985,6 @@
     "id": 62,
     "autoRelease": "boolean",
     "itemFamily": "ItemFamily",
-    "scheduledEndDate": "Temporal.PlainDate",
     "site": "Site"
   },
   "SmtpAccount": {

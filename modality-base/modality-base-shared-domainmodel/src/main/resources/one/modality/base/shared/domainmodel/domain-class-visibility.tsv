@@ -97,7 +97,7 @@ BracketPattern	bo	-	Read by the back-office letters editor (letter-constants.ts)
 Buddha	public	-	
 Building	bo	-	
 BuildingZone	bo	-	
-Cart	reviewed	token	Governed by its own read rule. Anonymous reads bind on cart.uuid (resume-payment, cart existence probe).
+Cart	reviewed	token	Governed by CartReadScope: a member reads the carts of their account's bookings, a guest the one cart of their link, no session nothing (the uuid is a bearer credential).
 Channel	server	-	
 ChatMessage	reviewed	-	Governed by its own read rule. In FrontOfficeTablesWritePolicy.FRONT_OFFICE_ENTITIES.
 ChatMessageReaction	reviewed	-	Governed by its own read rule. In FrontOfficeTablesWritePolicy.FRONT_OFFICE_ENTITIES.
@@ -139,7 +139,7 @@ List	bo	-
 ListItem	bo	-	
 MagicLink	reviewed	-	Governed by its own read rule.
 Mail	bo	-	Written by the front office; read in the back office.
-MailAccount	reviewed	yes	Governed by its own read rule. NoPrincipalReadPolicy.BOUNDED_ONLY_ROOTS: a caller with no session must bind. The row said `bo`, and that was wrong in the way only enforcement finds: the PUBLIC token pages /volunteer/arrival/$token and /volunteer/dates/$token run `select id, email from MailAccount where organization=$1` to show the organisation's From: address, and refusing the tier would have broken both. Nothing secret is here -- the SMTP credentials sit behind smtp_account_id (SmtpAccount, `bo`) -- and client WRITES are denied outright by ClientWriteSecrets, which is the control that matters for a table whose email decides where mail goes.
+MailAccount	reviewed	yes	Governed by its own read rule. NoPrincipalReadPolicy.BOUNDED_ONLY_ROOTS: a caller with no session must bind. The row said `bo`, and that was wrong in the way only enforcement finds: the PUBLIC token pages /volunteer/arrival/$token and /volunteer/dates/$token run `select id, email from MailAccount where organization=$1` to show the organisation's From: address, and refusing the tier would have broken both. Nothing secret is here -- the SMTP credentials sit behind smtp_account_id (SmtpAccount, `bo`) -- and client WRITES are denied outright by ClientWriteSecrets, which is the control that matters for a table whose email decides where mail goes. Since 2026-12-08 those two volunteer pages are CLOSED (volunteering is back office only, see that group), but the row stays: the front office's support chat also reads registrationMailAccount.(id,email) through EventType and Organization, so `bo` would break it.
 Media	public	-	
 MediaConsumption	fo	-	Written by the front office; read by BOTH. A member reads their own play/download state (use-audio-tracks.ts, use-video-sessions.ts: select ... from MediaConsumption where ...person.frontendAccount=$1); the back office reads it too. bo until 2026-12-06, when the FO tier arm's trace found the front-office read -- the Attendance fo->g of the member arm. Not row-scoped server-side (the client self-scopes on frontendAccount=$1), a pre-existing matter the tier arm does not change.
 Method	public	-	
@@ -184,11 +184,33 @@ Teacher	public	-
 Timeline	public	-	
 Topic	public	-	
 Video	public	-	
-VolunteeringApplication	public	token	The public /book-volunteer form inserts one; VolunteerWritePolicy allows only INSERT with status=new. The ONLY front-office read is `where arrivalConfirmationToken=$1` (use-volunteer-arrival-response), so the public read is token-bound as VolunteeringDateProposal's is -- it holds names, emails, phones and dates of birth, and an unbounded public read of it would be a finding. The back office reads it in full. In FrontOfficeTablesWritePolicy.FRONT_OFFICE_ENTITIES.
-VolunteeringArea	public	-	The public form loads the sector list for preferences.
+# ── VOLUNTEERING: BACK OFFICE ONLY FOR NOW (2026-12-08) ─────────────────────────────────────────────
+# The KBS volunteering pages are a prototype that may or may not replace the third-party process the
+# volunteers use (JotForm); production holds one application, a test. Rather than secure its public
+# surface before that decision, every volunteering class is `bo` and the public side is CLOSED:
+#   - the front-office routes /book-volunteer, /volunteer/arrival/$token, /volunteer/dates/$token are
+#     hidden (kbs3-react frontoffice router);
+#   - VolunteerWritePolicy refuses a non-back-office insert of VolunteeringApplication (PUBLIC_FORM_OPEN);
+#   - AnswerVolunteerArrivalEndpoint / AnswerVolunteerDatesEndpoint refuse every call
+#     (VolunteerLinkAnswers.PUBLIC_LINKS_OPEN).
+# TokenBoundReadPolicy is left in place, dormant: with these rows `bo` the tier arms refuse first.
+#
+# TO REOPEN, if the KBS pages are adopted: restore the four rows below, flip the two switches, unhide
+# the routes -- and FIRST close the gap that made closing cheaper than securing: the token pages read
+# these tables from the client, bound on the token (the volunteer-token subquery gap: a subquery can
+# reach the rows without the binding), so move those reads behind token-keyed server endpoints, as the
+# answers already are. Also review the anonymous form for abuse (rate limit) and its retention.
+# The rows as they stood before, verbatim:
+#   VolunteeringApplication | public | token | The public /book-volunteer form inserts one; VolunteerWritePolicy allows only INSERT with status=new. The ONLY front-office read is `where arrivalConfirmationToken=$1` (use-volunteer-arrival-response), so the public read is token-bound as VolunteeringDateProposal's is -- it holds names, emails, phones and dates of birth, and an unbounded public read of it would be a finding. The back office reads it in full. In FrontOfficeTablesWritePolicy.FRONT_OFFICE_ENTITIES.
+#   VolunteeringArea | public | - | The public form loads the sector list for preferences.
+#   VolunteeringDateProposal | public | token | Read only by actionToken on /volunteer/dates/:token. The answer is written by the server (VolunteerLinkAnswers.answerDates), not the client.
+#   VolunteeringOrganizationConfig | public | - | The public form loads the organisation config; the arrival page reads id, name.
+#
+VolunteeringApplication	bo	-	BACK OFFICE ONLY while volunteering is a prototype (2026-12-08) -- see the comment above this group. The coordinators read it in full; the public form that inserted one is closed (VolunteerWritePolicy) and its route hidden.
+VolunteeringArea	bo	-	BACK OFFICE ONLY while volunteering is a prototype (2026-12-08) -- see the comment above this group.
 VolunteeringAssignment	bo	-	Sector assignments. Back office only.
 VolunteeringCommunication	bo	-	Communication history. Back office only.
-VolunteeringDateProposal	public	token	Read only by actionToken on /volunteer/dates/:token. The answer is written by the server (VolunteerLinkAnswers.answerDates), not the client.
-VolunteeringOrganizationConfig	public	-	The public form loads the organisation config; the arrival page reads id, name.
+VolunteeringDateProposal	bo	-	BACK OFFICE ONLY while volunteering is a prototype (2026-12-08) -- see the comment above this group. The token page that read it is closed.
+VolunteeringOrganizationConfig	bo	-	BACK OFFICE ONLY while volunteering is a prototype (2026-12-08) -- see the comment above this group.
 VolunteeringSpecialNeeds	bo	-	Staffing needs: planning and forecasts (use-staffing-needs). Back office only.
 VolunteeringTimeline	bo	-	The back office reads the pipeline (use-pipeline-data) and inserts rows from the arrivals tab. The arrival and dates endpoints also append as the server. NOT server-only: an earlier row said so on the strength of the front office alone, and the join then nominated it as a clean denyTable candidate.

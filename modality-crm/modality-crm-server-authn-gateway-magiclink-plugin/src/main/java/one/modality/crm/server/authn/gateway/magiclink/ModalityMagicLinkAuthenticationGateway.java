@@ -452,13 +452,47 @@ public final class ModalityMagicLinkAuthenticationGateway implements ServerAuthe
      * password and their factor. See SecondFactorAccess and the forgotten-password table in
      * docs/security/backoffice-second-factor.md.
      *
-     * <p>Front-office redemptions, guests, and back-office accounts while the policy is off are unchanged. A database
-     * error answers FRONT_OFFICE — the restrictive side, which costs a re-sign-in rather than a one-factor session.
+     * <p>Only an account holding back-office access ({@code FrontendAccount.backoffice}) gets the back-office audience;
+     * a guest, or an account without that flag, redeeming in the back office gets the front-office one. Front-office
+     * redemptions are unchanged. A database error answers FRONT_OFFICE — the restrictive side, which costs a re-sign-in
+     * rather than a one-factor session.
      */
     private static Future<SessionAudience> audienceFor(Object userId, boolean backofficeSession) {
+        if (!backofficeSession)
+            return Future.succeededFuture(SessionAudience.FRONT_OFFICE);
+        // WHO may enter the back office is the account's `backoffice` flag, as the password and passkey gateways
+        // already require. `backofficeSession` is only the caller's own claim, and until 2026-12-08 it was signed into
+        // the token as it came: any member could ask the back-office login screen to mail a code to their own address,
+        // redeem it there, and hold a VERIFIED back-office audience — the one BackofficeOnlyWritePolicy lets write the
+        // booking tables and the read tiers serve as staff. A guest (no account) is never staff. Both now open a
+        // FRONT-OFFICE session instead, the same narrowing as recoveryOnly below: every back-office guard refuses it.
+        if (!(userId instanceof ModalityUserPrincipal principal))
+            return Future.succeededFuture(notStaff("a guest"));
+        return isBackofficeAccount(principal.getUserAccountId())
+            .compose(staff -> staff ? backofficeAudienceFor(principal)
+                                    : Future.succeededFuture(notStaff("person " + principal.getUserPersonId())))
+            .otherwise(e -> notStaff("an account whose back-office flag could not be read")); // restrictive side, as below
+    }
+
+    /** Whether this account may enter the back office at all — the fence every other sign-in path already has. */
+    private static Future<Boolean> isBackofficeAccount(Object accountId) {
+        return EntityStore.create(DataSourceModelService.getDefaultDataSourceModel())
+            .<FrontendAccount>executeQuery("select backoffice from FrontendAccount where id=$1 and !disabled", accountId)
+            .map(accounts -> !accounts.isEmpty() && Boolean.TRUE.equals(accounts.get(0).isBackoffice()));
+    }
+
+    private static SessionAudience notStaff(String who) {
+        // Who by kind or person id only — never the mailbox the code went to
+        Console.log("🛡 Emailed sign-in into the back office by " + who
+                    + " without back-office access: opened a front-office session instead");
+        return SessionAudience.FRONT_OFFICE;
+    }
+
+    /** The audience for an account that holds back-office access: the second-factor narrowing, unchanged. */
+    private static Future<SessionAudience> backofficeAudienceFor(ModalityUserPrincipal principal) {
         SecondFactorPolicy policy = SecondFactorPolicy.get();
-        if (!backofficeSession || !(userId instanceof ModalityUserPrincipal principal) || !policy.asksForFactor(true))
-            return Future.succeededFuture(SessionAudience.ofBackofficeFlag(backofficeSession));
+        if (!policy.asksForFactor(true))
+            return Future.succeededFuture(SessionAudience.BACK_OFFICE);
         // Past the account's deadline under `required`, an emailed sign-in is always recovery-only; before it (the grace
         // period, David 2026-11-30) it is treated as under `optional`: an account holding a factor is narrowed
         Future<Boolean> setupFirst = SecondFactorAccess.isSetupFirstFor(principal.getUserAccountId());

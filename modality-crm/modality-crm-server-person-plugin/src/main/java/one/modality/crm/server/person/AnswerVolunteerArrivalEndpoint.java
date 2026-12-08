@@ -19,6 +19,8 @@ public final class AnswerVolunteerArrivalEndpoint extends AsyncFunctionBusCallEn
 
     public AnswerVolunteerArrivalEndpoint() {
         super(ANSWER_VOLUNTEER_ARRIVAL_ADDRESS, argument -> {
+            if (!VolunteerLinkAnswers.PUBLIC_LINKS_OPEN)
+                return dev.webfx.platform.async.Future.failedFuture(VolunteerLinkAnswers.CLOSED); // closed while volunteering is back office only
             // On the caller's thread: by the first async step there is nobody left to read.
             Object callerUserId = StateAccessor.getUserId(ThreadLocalStateHolder.getThreadLocalState());
             String clientAddress = ThreadLocalStateHolder.getClientAddress();

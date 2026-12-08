@@ -4,6 +4,7 @@ import dev.webfx.platform.console.Console;
 import dev.webfx.stack.db.query.ProtectedEntityReadRegistry;
 import dev.webfx.stack.session.state.StateAccessor;
 import dev.webfx.stack.session.state.ThreadLocalStateHolder;
+import one.modality.crm.shared.services.authn.ModalityUserPrincipal;
 
 import java.util.Arrays;
 import java.util.Map;
@@ -98,9 +99,16 @@ final class TokenBoundReadPolicy implements ProtectedEntityReadRegistry.ReadPoli
         return tokenField == null || !contains(request.boundFields(), tokenField);
     }
 
-    /** True only for an audience signed into a token this server verified; null (no token) is not. */
+    /**
+     * True only for an audience signed into a token this server verified (null, no token, is not) AND held by an
+     * account principal. A guest is never staff, whatever its token says: until 2026-12-08 the cart-link gateway
+     * signed the caller's own `backoffice` claim into a guest's token, and this test then served that guest the
+     * staff-only columns and the volunteer token tables. The gateway no longer does; this holds if one ever does again.
+     */
     static boolean isVerifiedBackoffice() {
-        return Boolean.TRUE.equals(StateAccessor.getVerifiedBackoffice(ThreadLocalStateHolder.getThreadLocalState()));
+        Object state = ThreadLocalStateHolder.getThreadLocalState();
+        return StateAccessor.getUserId(state) instanceof ModalityUserPrincipal
+               && Boolean.TRUE.equals(StateAccessor.getVerifiedBackoffice(state));
     }
 
     private static boolean touchesTokenBoundTable(String[] tables) {

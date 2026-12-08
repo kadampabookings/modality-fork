@@ -57,6 +57,16 @@ final class VolunteerLinkAnswers {
     /** Told to a caller over the rate limit. */
     static final String TOO_MANY = "[VolunteerLinkTooMany] Too many attempts, please try again later";
 
+    /**
+     * Whether a volunteer may answer an emailed link (arrival, dates). OFF since 2026-12-08: volunteering is back office
+     * only while it is a prototype, and the two token pages are hidden. Checked by the two endpoints, not by the answers
+     * below, which stay as they are (and checked) for the day it reopens - see domain-class-visibility.tsv.
+     */
+    static final boolean PUBLIC_LINKS_OPEN = false;
+
+    /** Told to a caller while the links are closed - the generic refusal, saying nothing about why. */
+    static final String CLOSED = "This operation is not available to you";
+
     /** 20 answers per caller address per 10 minutes, 500 overall - a volunteer answers once. */
     static final CallerRateLimit TOKEN_LOOKUP = new CallerRateLimit("volunteer link", Duration.ofMinutes(10), 20, 500, Clock.systemUTC());
 

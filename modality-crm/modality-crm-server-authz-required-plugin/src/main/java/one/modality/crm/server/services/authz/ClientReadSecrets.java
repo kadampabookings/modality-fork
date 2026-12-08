@@ -233,6 +233,11 @@ final class ClientReadSecrets {
         // pay-cart load and answer a question nobody asked; the capability watch reports only what the
         // equality walk cannot account for — which is precisely the back-office SELECT above, and nothing
         // else unless something else is reading it.
+        //
+        // 2026-12-08: the WHOSE-rows half is now enforced by CartReadScope (a member reads only the carts of
+        // their account's bookings, no session reads none), which is what the watch was standing in for:
+        // every caller, anonymous included, could list all 247,816 uuids. The watch stays, now counting only
+        // reads of the caller's OWN uuids — the five live readers — until they get a server-side link.
         ClientReadDenyList.observeColumnExceptEqualityMatch("cart", "uuid");
         ClientReadDenyList.observeColumn("money_transfer", "gateway_accesscode");
         ClientReadDenyList.observeColumn("money_transfer", "sessionid");

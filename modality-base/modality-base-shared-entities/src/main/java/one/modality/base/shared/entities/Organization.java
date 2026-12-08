@@ -22,7 +22,6 @@ public interface Organization extends
     String language = "language";
     String teachingsDayTicketItem = "teachingsDayTicketItem";
     String globalSite = "globalSite";
-    String termsUrlLabel = "termsUrlLabel";
     String privacyUrlLabel = "privacyUrlLabel";
     String registrationMailAccount = "registrationMailAccount";
     String supportEmail = "supportEmail";
@@ -142,18 +141,6 @@ public interface Organization extends
 
     default Site getGlobalSite() {
         return getForeignEntity(globalSite);
-    }
-
-    default void setTermsUrlLabel(Object value) {
-        setForeignField(termsUrlLabel, value);
-    }
-
-    default EntityId getTermsUrlLabelId() {
-        return getForeignEntityId(termsUrlLabel);
-    }
-
-    default Label getTermsUrlLabel() {
-        return getForeignEntity(termsUrlLabel);
     }
 
     default void setPrivacyUrlLabel(Object value) {

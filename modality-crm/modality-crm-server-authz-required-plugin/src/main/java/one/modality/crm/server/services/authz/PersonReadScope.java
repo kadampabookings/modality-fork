@@ -196,8 +196,9 @@ final class PersonReadScope {
      * sits on a join whose {@code o} side is already known, so each arm is an index probe ({@code person_pkey},
      * {@code person_account_person_idx}): 3 bookings' attendances in 0.17 s, 546 bookings' in 0.39 s.
      *
-     * <p>A {@code union} of the two arms is as fast, but DQL allows {@code union} only at the top of a
-     * statement, not inside {@code in (…)}. A comma join inside a scope rule needs no grammar change: the
+     * <p>A {@code union} of the two arms is as fast — measured again on 2026-12-08, now that DQL accepts a
+     * union inside {@code in (…)}: 546 bookings and their attendances equal in both forms, ~15 ms warm — so
+     * there was no reason to change a rule already proven on production. The comma join needs no grammar change: the
      * compiler's comma-join refusal is guarded by {@code isCompilingScopeCondition()}, because a
      * server-authored rule is not a client read — clients still cannot send this shape.
      */
@@ -268,10 +269,26 @@ final class PersonReadScope {
      * 49 ms for the equivalent Document rule, which needs no subquery because {@code Document.event} is a
      * direct foreign key. The javadoc above feared one index probe per candidate row; that is not what
      * happens, but a second is still a second, and this is the worst case the back office can ask for.
+     *
+     * <h3>A union, not an {@code or} (2026-12-08)</h3>
+     *
+     * <p>The rule was {@code organization in … or id in (select person from Document where …)}. An {@code or}
+     * across the two arms makes Postgres build the WHOLE booking arm — every person who booked a granted
+     * event, 162,360 documents for organisation 1 — and test each candidate against it, so even a read of ONE
+     * person paid for all of them. Measured on staging under a forced generic plan (what the server's
+     * prepared statements get), a by-id read for an organisation grant: <b>210–1,050 ms</b> with the
+     * {@code or}, <b>7–9 ms</b> as a union; for an event grant 80–180 ms against 0.1–9 ms. The union lets the
+     * caller's own filter reach each arm, so each is an index probe. An unfiltered count is level (~250 ms
+     * both), and the counts are identical: 24,518 for organisation 1, 285 for event 480.
+     *
+     * <p>Both branches select from Person because a DQL union requires one domain class across its branches;
+     * the booking arm is therefore {@code select id from Person where id in (select person from Document …)}
+     * rather than {@code select person from Document}. That costs nothing measurable, and the compiled SQL is
+     * pinned by scripts/checks/account-read-scope.
      */
     private static final String GRANTED_PEOPLE =
-        "organization in CALLER_GRANTED_ORGANIZATIONS"
-        + " or id in (select person from Document where " + ChatReadScope.GRANTED_EVENTS + ")";
+        "id in (select id from Person where organization in CALLER_GRANTED_ORGANIZATIONS"
+        + " union select id from Person where id in (select person from Document where " + ChatReadScope.GRANTED_EVENTS + "))";
 
     /**
      * The rule for one entity under one scope, or null when this scope does not narrow it.

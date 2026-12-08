@@ -266,6 +266,18 @@ public class ChatReadScopeCheck {
               !ChatReadScope.isEnforced("Invitation") && !ChatReadScope.isEnforced("SupportReport")
               && !ChatReadScope.isEnforced("PushSubscriptionRecipient"));
 
+        // ── Cart: a cart uuid is a bearer credential (2026-12-08) ───────────────────────────────────────────
+        // Unscoped until then: a member, a guest AND a caller with no session each read all 247,816 carts on
+        // staging, uuids included. Rows, not the column: five live readers select their OWN cart's uuid.
+        check("a member reads the carts of their account's bookings",
+              "id in (select cart from Document where person in " + mine + ")", dql("Cart", ChatReadScope.MEMBER));
+        check("a guest reads the one cart of their link", "uuid = CALLER_CART_UUID", dql("Cart", ChatReadScope.GUEST));
+        check("a caller with no session reads no cart", ChatReadScope.NOTHING, dql("Cart", ChatReadScope.ANONYMOUS));
+        check("the back office is not narrowed on Cart by this change", dql("Cart", ChatReadScope.BACKOFFICE) == null);
+        check("and nor is a platform super administrator", dql("Cart", ChatReadScope.UNRESTRICTED) == null);
+        // ENFORCED on staging -- the other half of CartReadScope's tripwire. Do not align it with prod's.
+        check("Cart is ENFORCED on staging", ChatReadScope.isEnforced("Cart"));
+
         // ── Everything else is untouched ─────────────────────────────────────────────────────────────────
         check("an entity no scope owns still has no rule", dql("Organization", ChatReadScope.MEMBER) == null);
         check("and an unknown scope scopes nothing, rather than guessing",
@@ -364,6 +376,12 @@ public class ChatReadScopeCheck {
               String.valueOf(dql("Person", ChatReadScope.BACKOFFICE))
                   .contains("select id from Event where id in CALLER_GRANTED_EVENTS"
                           + " or organization in CALLER_GRANTED_ORGANIZATIONS"));
+        // A UNION of the two arms, never an `or` (2026-12-08): the `or` made a read of one person build the whole
+        // booking arm — 210-1,050 ms against 7-9 ms for a by-id read under an organisation grant, on staging.
+        check("and its two arms are a union of Person selects, not an `or`",
+              String.valueOf(dql("Person", ChatReadScope.BACKOFFICE))
+                  .startsWith("id in (select id from Person where organization in CALLER_GRANTED_ORGANIZATIONS"
+                              + " union select id from Person where id in (select person from Document where "));
         check("and a super admin gets no predicate for Person either",
               dql("Person", ChatReadScope.UNRESTRICTED) == null);
 

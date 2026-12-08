@@ -249,6 +249,57 @@ public class PersonLinkCheck {
         check("revoked links are not filtered out",
             !memberLinks.contains("account_person_revoked_date"));
 
+        // --- the gender a linked member's booking will carry (2026-12-08) ---
+        // A booking for a linked member takes its details from the person the link points to
+        // (trigger_document_auto_person_details), and the booker's copy -- the only one the form could
+        // read -- is used by nothing. This is the ONE endpoint that hands an inviter something from the
+        // linked person's own record, which PersonReadScope otherwise refuses outright, so what these
+        // checks pin is how little: one column, for rows the caller owns, through a link they cannot write.
+        check("LinkedMemberGendersEndpoint IS registered",
+            services.contains("LinkedMemberGendersEndpoint"));
+        String linkedGenders = AccountOwnerCheck.readSource(
+            "modality-fork/modality-crm/modality-crm-server-person-plugin/src/main/java/"
+            + "one/modality/crm/server/person/LinkedMemberGendersEndpoint.java");
+        check("it is behind the fenced door",
+            linkedGenders.contains("MemberSessionGuard.whenCallerIsVerifiedMember"));
+        check("every row it names is on the caller's own account",
+            linkedGenders.contains("m.frontend_account_id = $1")
+            && linkedGenders.contains("m.owner = false and m.removed = false"));
+        // THE DISCLOSURE IS ONE COLUMN. The withdrawn read-scope arm exposed the whole linked row
+        // (passport, nationality, address, phone); a second column here is a second decision, and this
+        // is the check that makes somebody take it rather than slip it in.
+        int sqlStart = linkedGenders.indexOf("LINKED_MEMBER_GENDERS_SQL =");
+        String linkedGendersSql = sqlStart < 0 ? "" : linkedGenders.substring(sqlStart, linkedGenders.indexOf(';', sqlStart));
+        check("the linked person contributes their gender and nothing else",
+            linkedGendersSql.contains("\"select m.id, t.male from person m\"")
+            // Every other mention of the linked row is a join key or a condition, never a select item.
+            && linkedGendersSql.indexOf("t.male") == linkedGendersSql.lastIndexOf("t.male")
+            && !linkedGendersSql.substring(0, linkedGendersSql.indexOf(" from person m")).replace("t.male", "").contains("t."));
+        // A LINK ALONE IS NOT CONSENT. The sign-up claim links a row to whoever signs up with the address
+        // the row's own account typed in, with no question asked (security review of 2026-12-08): what
+        // proves the linked person agreed is an invitation they accepted or sent, in the link's direction.
+        check("a link the booker asked for discloses only once the linked person accepted it",
+            linkedGendersSql.contains("join person o on o.id = i.inviter_id")
+            && linkedGendersSql.contains("where i.accepted and i.inviter_payer and i.invitee_id = t.id"));
+        check("a link the linked person asked for discloses to the account they asked",
+            linkedGendersSql.contains("join person o on o.id = i.invitee_id")
+            && linkedGendersSql.contains("where i.accepted and not i.inviter_payer and i.inviter_id = t.id"));
+        check("the other party to the invitation is on the caller's account, both ways",
+            linkedGendersSql.split("o\\.frontend_account_id = m\\.frontend_account_id", -1).length == 3);
+        check("without an invitation, only a link inside the caller's own account is read",
+            linkedGendersSql.contains("and (t.frontend_account_id = m.frontend_account_id")
+            && linkedGendersSql.split(" or exists \\(", -1).length == 3);
+        check("a removed linked person discloses nothing",
+            linkedGendersSql.contains("t.removed = false"));
+        check("it keys on the link, which a client cannot write, not on an address a client can",
+            linkedGenders.contains("t.id = m.account_person_id")
+            && !linkedGenders.contains("m.email"));
+        // UNLIKE AuthorizedMemberLinksEndpoint, which must badge them: a withdrawn link stops disclosing.
+        check("a revoked link discloses nothing",
+            linkedGenders.contains("m.account_person_revoked_date is null"));
+        check("an unrecognised value is unknown, never a gender",
+            linkedGenders.contains("Boolean.TRUE.equals(gender) ? male : Boolean.FALSE.equals(gender) ? female : unknown"));
+
         // --- the booking form's NEEDS_VALIDATION badge, the fourth read the scope closed ---
         // Found during review of the three above, in shared/ rather than frontoffice/, and it had
         // failed SILENTLY: zero rows reads exactly like "nobody here has their own account", so the
