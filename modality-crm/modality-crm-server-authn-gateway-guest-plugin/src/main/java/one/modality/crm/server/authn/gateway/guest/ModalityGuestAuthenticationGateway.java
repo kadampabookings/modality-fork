@@ -147,9 +147,6 @@ public final class ModalityGuestAuthenticationGateway implements ServerAuthentic
      */
     private Future<String> authenticateWithCart(String cartUuid) {
         String usageRunId = ThreadLocalStateHolder.getRunId();
-        // Read on THIS thread, before the first async hop: ThreadLocalStateHolder is restored when the
-        // synchronous part of the call returns, and this decides the session's lifetime tier for good.
-        boolean backofficeSession = ThreadLocalStateHolder.isBackoffice();
         DataSourceModel dataSourceModel = dev.webfx.stack.orm.datasourcemodel.service.DataSourceModelService.getDefaultDataSourceModel();
         return EntityStore.create(dataSourceModel)
             .<Cart>executeQuery("select id from Cart where uuid=$1 limit 1", cartUuid)
@@ -176,8 +173,17 @@ public final class ModalityGuestAuthenticationGateway implements ServerAuthentic
                             // Mints, rather than merely asserting the principal: the cart uuid and its magic link
                             // have just been validated, so this IS a credential check, and a guest reaching the
                             // cart page is exactly as much in need of a proven identity as a logged-in user.
-                            return AuthenticatedState.createFor(guestPrincipal, backofficeSession,
-                                    SessionAudience.ofBackofficeFlag(backofficeSession),
+                            //
+                            // ALWAYS the front office, whatever the message's `backoffice` flag says. That flag
+                            // is the caller's own claim, and signing it into the token made it the VERIFIED
+                            // audience every back-office guard trusts: a guest who sent `backoffice: true` was
+                            // handed a back-office token (reproduced on staging, 2026-12-08) — the token that
+                            // BackofficeOnlyWritePolicy lets write the booking tables, and that is served the
+                            // staff-only columns and the volunteer token tables.
+                            // A cart link is a front-office credential — only the front office's cart page
+                            // redeems one — and a guest is never staff, so there is no back-office case to keep.
+                            return AuthenticatedState.createFor(guestPrincipal, false,
+                                    SessionAudience.FRONT_OFFICE,
                                     SessionMethod.of(SessionMethod.CART_LINK))
                                 .compose(authenticatedState -> PushServerService.pushState(authenticatedState, usageRunId))
                                 .map(ignored -> "");  // no requestedPath needed — CartPage handles navigation

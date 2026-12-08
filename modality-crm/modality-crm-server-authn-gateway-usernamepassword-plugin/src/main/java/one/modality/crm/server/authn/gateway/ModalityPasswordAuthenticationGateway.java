@@ -102,10 +102,11 @@ public final class ModalityPasswordAuthenticationGateway implements ServerAuthen
         // skip EVENT_ON_HOLD, EVENT_CLOSED and DOUBLEBOOKING, and makes the allocator ignore capacity
         // and room eligibility. Now the client only says THAT it needs a preamble; this says what it is.
         //
-        // NOT YET A CLOSED DOOR: isBackoffice() reads the session state the client sends, so the value
-        // is still influenced by the caller — one source instead of two, and the single place a verified
-        // principal plugs into once identity binding lands. Until then this removes the raw-SQL route,
-        // not the choice. See docs/design/server-side-authorization-spec.md.
+        // The VERIFIED audience, since 2026-12-08. This read isBackoffice() — the flag the client sets on its own
+        // messages — and kept saying it would switch "once identity binding lands". It has landed (tokens are
+        // required on staging and production), so a front-office caller sending `backoffice: true` no longer gets
+        // the back-office preamble, which skips EVENT_ON_HOLD, EVENT_CLOSED, DOUBLEBOOKING and the allocator's
+        // capacity rules. Null (no token, a server job) reads as the front office, as the claim did for them.
         //
         // Here rather than in the datasource plugin, whose module does not (yet) require
         // webfx.stack.session.state and whose module-info is WebFX-generated. The cost of sharing this
@@ -113,7 +114,8 @@ public final class ModalityPasswordAuthenticationGateway implements ServerAuthen
         // closed at the submit provider, never silently open, so it is a visible misconfiguration
         // rather than a hole.
         TransactionPreambleRegistry.registerResolver(() ->
-            ThreadLocalStateHolder.isBackoffice() ? BACK_OFFICE_TRANSACTION_SQL : FRONT_OFFICE_TRANSACTION_SQL);
+            Boolean.TRUE.equals(StateAccessor.getVerifiedBackoffice(ThreadLocalStateHolder.getThreadLocalState()))
+                ? BACK_OFFICE_TRANSACTION_SQL : FRONT_OFFICE_TRANSACTION_SQL);
         // Starts the back-office second-factor policy listening for its configuration. It lives in
         // gateway-shared, which provides no ApplicationModuleBooter of its own; this gateway owns the
         // mint site the policy guards, so wherever the policy can matter this boot() has run. Idempotent,

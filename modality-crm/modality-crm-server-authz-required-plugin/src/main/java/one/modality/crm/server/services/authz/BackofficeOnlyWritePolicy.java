@@ -6,6 +6,7 @@ import dev.webfx.stack.db.submit.ClientSubmitGuard;
 import dev.webfx.stack.db.submit.ProtectedEntityWriteRegistry;
 import dev.webfx.stack.session.state.StateAccessor;
 import dev.webfx.stack.session.state.ThreadLocalStateHolder;
+import one.modality.crm.shared.services.authn.ModalityUserPrincipal;
 
 import java.util.Set;
 
@@ -67,7 +68,11 @@ final class BackofficeOnlyWritePolicy implements ClientSubmitGuard.WritePolicy {
     static String judge(ProtectedEntityWriteRegistry.WriteRequest write, Object state, boolean enforcing) {
         if (write == null)
             return ClientSubmitGuard.UNCHECKABLE_REFUSED;
-        Boolean verifiedBackoffice = StateAccessor.getVerifiedBackoffice(state);
+        // Only an account principal can be the back office. A guest holding a back-office audience is not one — the
+        // cart-link gateway signed exactly that, from the caller's own claim, until 2026-12-08 — so it is judged as
+        // having no back-office audience at all.
+        Boolean verifiedBackoffice = StateAccessor.getUserId(state) instanceof ModalityUserPrincipal
+                                     ? StateAccessor.getVerifiedBackoffice(state) : null;
         String refusal = refusalFor(write.entityName(), verifiedBackoffice, true);
         if (refusal == null)
             return null;
