@@ -267,6 +267,18 @@ public class ChatReadScopeCheck {
               ChatReadScope.isEnforced("Invitation") && ChatReadScope.isEnforced("SupportReport")
               && ChatReadScope.isEnforced("PushSubscriptionRecipient"));
 
+        // ── Cart: a cart uuid is a bearer credential (2026-12-08) ───────────────────────────────────────────
+        // Unscoped until then: a member, a guest AND a caller with no session each read all 247,816 carts on
+        // staging, uuids included. Rows, not the column: five live readers select their OWN cart's uuid.
+        check("a member reads the carts of their account's bookings",
+              "id in (select cart from Document where person in " + mine + ")", dql("Cart", ChatReadScope.MEMBER));
+        check("a guest reads the one cart of their link", "uuid = CALLER_CART_UUID", dql("Cart", ChatReadScope.GUEST));
+        check("a caller with no session reads no cart", ChatReadScope.NOTHING, dql("Cart", ChatReadScope.ANONYMOUS));
+        check("the back office is not narrowed on Cart by this change", dql("Cart", ChatReadScope.BACKOFFICE) == null);
+        check("and nor is a platform super administrator", dql("Cart", ChatReadScope.UNRESTRICTED) == null);
+        // ENFORCED on staging -- the other half of CartReadScope's tripwire. Do not align it with prod's.
+        check("Cart is ENFORCED on staging", ChatReadScope.isEnforced("Cart"));
+
         // ── Everything else is untouched ─────────────────────────────────────────────────────────────────
         check("an entity no scope owns still has no rule", dql("Organization", ChatReadScope.MEMBER) == null);
         check("and an unknown scope scopes nothing, rather than guessing",

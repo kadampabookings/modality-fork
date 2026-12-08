@@ -97,7 +97,7 @@ BracketPattern	bo	-	Read by the back-office letters editor (letter-constants.ts)
 Buddha	public	-	
 Building	bo	-	
 BuildingZone	bo	-	
-Cart	reviewed	token	Governed by its own read rule. Anonymous reads bind on cart.uuid (resume-payment, cart existence probe).
+Cart	reviewed	token	Governed by CartReadScope: a member reads the carts of their account's bookings, a guest the one cart of their link, no session nothing (the uuid is a bearer credential).
 Channel	server	-	
 ChatMessage	reviewed	-	Governed by its own read rule. In FrontOfficeTablesWritePolicy.FRONT_OFFICE_ENTITIES.
 ChatMessageReaction	reviewed	-	Governed by its own read rule. In FrontOfficeTablesWritePolicy.FRONT_OFFICE_ENTITIES.
