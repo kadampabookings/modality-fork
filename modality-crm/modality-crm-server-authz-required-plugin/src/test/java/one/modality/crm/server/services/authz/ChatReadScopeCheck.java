@@ -377,6 +377,12 @@ public class ChatReadScopeCheck {
               String.valueOf(dql("Person", ChatReadScope.BACKOFFICE))
                   .contains("select id from Event where id in CALLER_GRANTED_EVENTS"
                           + " or organization in CALLER_GRANTED_ORGANIZATIONS"));
+        // A UNION of the two arms, never an `or` (2026-12-08): the `or` made a read of one person build the whole
+        // booking arm — 210-1,050 ms against 7-9 ms for a by-id read under an organisation grant, on staging.
+        check("and its two arms are a union of Person selects, not an `or`",
+              String.valueOf(dql("Person", ChatReadScope.BACKOFFICE))
+                  .startsWith("id in (select id from Person where organization in CALLER_GRANTED_ORGANIZATIONS"
+                              + " union select id from Person where id in (select person from Document where "));
         check("and a super admin gets no predicate for Person either",
               dql("Person", ChatReadScope.UNRESTRICTED) == null);
 
