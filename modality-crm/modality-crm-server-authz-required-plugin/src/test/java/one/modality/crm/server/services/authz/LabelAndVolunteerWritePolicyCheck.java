@@ -92,8 +92,15 @@ public class LabelAndVolunteerWritePolicyCheck {
         System.out.println("the public application form, the front office's one volunteer write:");
         WriteRequest application = insert("VolunteeringApplication", values("organization", 151, "firstName", "A", "lastName", "B",
             "email", "a@b", "hasMedicalInsurance", true, "hasCriminalConvictions", false, "status", "new", "formType", "standard"));
-        passes("an application, signed out", volunteer(application, false));
-        passes("one that leaves the status to its default", volunteer(insert("VolunteeringApplication", values("firstName", "A")), false));
+        // Closed since 2026-12-08, while volunteering is back office only (VolunteerWritePolicy.PUBLIC_FORM_OPEN): the
+        // form's own insert is refused too. The cases after these hold either way, and are kept for the day it reopens.
+        if (VolunteerWritePolicy.PUBLIC_FORM_OPEN) {
+            passes("an application, signed out", volunteer(application, false));
+            passes("one that leaves the status to its default", volunteer(insert("VolunteeringApplication", values("firstName", "A")), false));
+        } else {
+            refused("CLOSED: an application, signed out", volunteer(application, false));
+            refused("CLOSED: even one that leaves the status to its default", volunteer(insert("VolunteeringApplication", values("firstName", "A")), false));
+        }
         refused("one that arrives already approved", volunteer(insert("VolunteeringApplication",
             values("firstName", "A", "status", "approved")), false));
         refused("one that sets a coordinator's field", volunteer(insert("VolunteeringApplication",

@@ -45,6 +45,13 @@ final class VolunteerWritePolicy implements ClientSubmitGuard.WritePolicy {
     /** On from the start (2026-11-12): see the class comment for why no census was needed. */
     static final boolean ENFORCING = true;
 
+    /**
+     * Whether the public application form may insert an application. OFF since 2026-12-08: volunteering is back office
+     * only while it is a prototype, and the form's route is hidden. See the volunteering group's comment in
+     * domain-class-visibility.tsv for what reopening involves; the form rule below is kept for that day.
+     */
+    static final boolean PUBLIC_FORM_OPEN = false;
+
     static final Set<String> VOLUNTEER_ENTITIES = Set.of(
         "VolunteeringApplication", "VolunteeringDateProposal", "VolunteeringTimeline");
 
@@ -80,6 +87,8 @@ final class VolunteerWritePolicy implements ClientSubmitGuard.WritePolicy {
     static String judge(WriteRequest write, boolean backoffice) {
         if (write == null || !VOLUNTEER_ENTITIES.contains(write.entityName()) || backoffice)
             return null; // a null write is refused already, by BackofficeOnlyWritePolicy
+        if (!PUBLIC_FORM_OPEN)
+            return "writes a volunteer record outside the back office while volunteering is back office only";
         if (!"VolunteeringApplication".equals(write.entityName()) || write.verb() != WriteVerb.INSERT)
             return write.verb() == WriteVerb.DELETE ? "deletes a volunteer record"
                 : "answers a volunteer link outside its endpoint, or changes what the coordinators keep";

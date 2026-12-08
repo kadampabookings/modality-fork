@@ -66,10 +66,8 @@ final class FrontOfficeTablesWritePolicy implements ClientSubmitGuard.WritePolic
         // Error reports (use-error-reporter.ts, signed out too; ErrorWritePolicy) and livestream support reports
         // (SupportReportWritePolicy)
         "Error", "SupportReport",
-        // The public volunteer application form. The answers to the coordinators' emailed links go through
-        // AnswerVolunteerArrivalEndpoint / AnswerVolunteerDatesEndpoint (2026-11-12), so the proposal and timeline
-        // tables are the back office's.
-        "VolunteeringApplication",
+        // VolunteeringApplication left this list on 2026-12-08, with the public application form: volunteering is
+        // back office only while it is a prototype (see domain-class-visibility.tsv). Put it back to reopen the form.
         // Web push subscriptions
         "PushSubscription", "PushSubscriptionRecipient",
         // The front office's translation page (translate-event)

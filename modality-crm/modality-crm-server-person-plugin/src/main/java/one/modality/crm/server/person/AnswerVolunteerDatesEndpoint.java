@@ -20,6 +20,8 @@ public final class AnswerVolunteerDatesEndpoint extends AsyncFunctionBusCallEndp
 
     public AnswerVolunteerDatesEndpoint() {
         super(ANSWER_VOLUNTEER_DATES_ADDRESS, argument -> {
+            if (!VolunteerLinkAnswers.PUBLIC_LINKS_OPEN)
+                return dev.webfx.platform.async.Future.failedFuture(VolunteerLinkAnswers.CLOSED); // closed while volunteering is back office only
             Object callerUserId = StateAccessor.getUserId(ThreadLocalStateHolder.getThreadLocalState());
             String clientAddress = ThreadLocalStateHolder.getClientAddress();
             Object[] a = argument instanceof Object[] array ? array : new Object[0];
