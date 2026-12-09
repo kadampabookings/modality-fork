@@ -33,7 +33,8 @@ import java.util.Set;
  *   <li><b>A caller with no session</b> reads NOTHING: {@link ChatReadScope} answers NOTHING for every root
  *       whose member rule is non-null, and no anonymous reader of {@code Cart} exists — /pay-cart reads through
  *       the guest arm and the cart endpoints.</li>
- *   <li><b>The back office</b> is not narrowed (the back-office row-scope phase); a platform super
+ *   <li><b>The back office</b> reads the carts of the bookings of its granted events, a rule
+ *       {@link BackofficeReadScope} holds and switches apart from this class; a platform super
  *       administrator is UNRESTRICTED.</li>
  * </ul>
  *
@@ -87,7 +88,7 @@ final class CartReadScope {
             return MY_ACCOUNT_CARTS;
         if (ChatReadScope.GUEST.equals(scopeToken))
             return MY_CART;
-        // BACKOFFICE: the back-office row-scope phase, not this change. UNRESTRICTED: no predicate.
+        // BACKOFFICE: never reaches here -- ChatReadScope hands it to BackofficeReadScope. UNRESTRICTED: no predicate.
         // ANONYMOUS never reaches here with its own token: ChatReadScope answers NOTHING for every root whose
         // MEMBER rule is non-null, which this is.
         return null;

@@ -31,8 +31,8 @@ import java.util.Set;
  * reason {@link DocumentReadScope} gives (an address would be typed by the booker and verified by nobody).
  * {@code MediaConsumption} answers NOTHING for a guest: the guest tier already refuses the class.
  *
- * <p><b>A back office</b> is not narrowed here yet: that is the back-office row-scope phase, a separate
- * change. A platform super administrator is UNRESTRICTED and gets no predicate, as everywhere else.
+ * <p><b>A back office</b> is narrowed by {@link BackofficeReadScope}, switched apart from this class so that
+ * its rule cannot reach production inside a merge that only meant to carry the member's. A platform super administrator is UNRESTRICTED and gets no predicate, as everywhere else.
  *
  * <h3>Why the room-mate half is a join and not an {@code or}</h3>
  *
@@ -108,7 +108,8 @@ final class BookingLineReadScope {
         boolean member = ChatReadScope.MEMBER.equals(scopeToken);
         boolean guest = ChatReadScope.GUEST.equals(scopeToken);
         if (!member && !guest)
-            // BACKOFFICE: the back-office row-scope phase, not this change. UNRESTRICTED: no predicate.
+            // BACKOFFICE: never reaches here -- ChatReadScope hands it to BackofficeReadScope, which switches
+            // the back-office half apart from this class. UNRESTRICTED: no predicate.
             // ANONYMOUS never reaches here with its own token: ChatReadScope answers NOTHING for every root
             // whose MEMBER rule is non-null, which these are.
             return null;
