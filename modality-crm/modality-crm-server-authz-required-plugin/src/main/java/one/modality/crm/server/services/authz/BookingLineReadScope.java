@@ -68,7 +68,7 @@ final class BookingLineReadScope {
      * change to it conflicts instead of enforcing these roots silently inside an unrelated release. Resolve
      * it by keeping the receiving branch's line, unless enforcing on production is the decision being taken.
      */
-    private static final Set<String> ENFORCED_ROOTS = Set.of(); // prod: observing — see the TRIPWIRE note above
+    private static final Set<String> ENFORCED_ROOTS = Set.of("DocumentLine", "Attendance", "MediaConsumption"); // prod: enforcing since 2026-12-09 — see the TRIPWIRE note above
 
     static boolean isEnforced(String entityName) {
         return ENFORCED_ROOTS.contains(entityName);

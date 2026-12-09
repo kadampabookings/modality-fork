@@ -89,7 +89,7 @@ final class ClientReadStaffOnlyColumns {
      * above cannot give: a bare {@code document} foreign key, whose {@code <ident>} default fields carry
      * {@code noteIcon}, an expression over the comment.
      */
-    static final boolean ENFORCING = false; // prod: watching — see the TRIPWIRE note above
+    static final boolean ENFORCING = true; // prod: enforcing since 2026-12-09 — see the TRIPWIRE note above
 
     static void declare() {
         // The VERIFIED audience only, never isEffectivelyBackoffice(): that falls back to the client's own

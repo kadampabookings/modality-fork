@@ -227,11 +227,12 @@ public class ChatReadScopeCheck {
             check("the back office is not narrowed on " + entity + " by this change", dql(entity, ChatReadScope.BACKOFFICE) == null);
             check("and nor is a platform super administrator", dql(entity, ChatReadScope.UNRESTRICTED) == null);
         }
-        // NOT enforced on prod -- the other half of BookingLineReadScope's tripwire. The message names the
-        // branch on purpose, for the reason the History assertion above gives. Do not align it with staging's.
-        check("DocumentLine, Attendance and MediaConsumption are NOT enforced on prod \u2014 see BookingLineReadScope before changing this",
-              !ChatReadScope.isEnforced("DocumentLine") && !ChatReadScope.isEnforced("Attendance")
-              && !ChatReadScope.isEnforced("MediaConsumption"));
+        // ENFORCED on prod since 2026-12-09, after a week of prod census (every member/guest shape WOULD SCOPE,
+        // no rule failing to compile) -- the other half of BookingLineReadScope's tripwire. The message names
+        // the branch on purpose, for the reason the History assertion above gives. Do not align it with staging's.
+        check("DocumentLine, Attendance and MediaConsumption are ENFORCED on prod",
+              ChatReadScope.isEnforced("DocumentLine") && ChatReadScope.isEnforced("Attendance")
+              && ChatReadScope.isEnforced("MediaConsumption"));
 
         // ── Small tables a member reads about themselves: Invitation, SupportReport, PushSubscriptionRecipient ─
         // Unscoped until 2026-12-07: a member counted 268 invitations, 95 support reports and 24 push
@@ -260,11 +261,11 @@ public class ChatReadScopeCheck {
         check("PushSubscription has no row scope: it has no owner, and is `bo` instead (its lookup is an endpoint)",
               dql("PushSubscription", ChatReadScope.MEMBER) == null
               && !TokenBoundReadPolicy.TOKEN_FIELD_BY_ROOT.containsKey("PushSubscription"));
-        // NOT enforced on prod -- the other half of MemberRecordsReadScope's tripwire. The message names the
-        // branch on purpose, for the reason the History assertion above gives. Do not align it with staging's.
-        check("Invitation, SupportReport and PushSubscriptionRecipient are NOT enforced on prod \u2014 see MemberRecordsReadScope before changing this",
-              !ChatReadScope.isEnforced("Invitation") && !ChatReadScope.isEnforced("SupportReport")
-              && !ChatReadScope.isEnforced("PushSubscriptionRecipient"));
+        // ENFORCED on prod since 2026-12-09, on the same census -- the other half of MemberRecordsReadScope's
+        // tripwire. The message names the branch on purpose. Do not align it with staging's.
+        check("Invitation, SupportReport and PushSubscriptionRecipient are ENFORCED on prod",
+              ChatReadScope.isEnforced("Invitation") && ChatReadScope.isEnforced("SupportReport")
+              && ChatReadScope.isEnforced("PushSubscriptionRecipient"));
 
         // ── Cart: a cart uuid is a bearer credential (2026-12-08) ───────────────────────────────────────────
         // Unscoped until then: a member, a guest AND a caller with no session each read all 247,816 carts on
