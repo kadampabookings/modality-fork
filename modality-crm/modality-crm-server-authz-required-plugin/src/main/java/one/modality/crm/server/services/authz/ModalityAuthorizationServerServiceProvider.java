@@ -115,7 +115,9 @@ public final class ModalityAuthorizationServerServiceProvider extends Authorizat
         // login runs on a state rebuilt from the session, before the new token has come back, so it still reads the
         // claim there — what it pushes is the UI's hints; every server-side check (isAuthorized) reads a verified
         // audience, since a signed-in caller always presents a token.
-        boolean backoffice = ThreadLocalStateHolder.isEffectivelyBackoffice();
+        // No principal is never back office: with no token, isEffectivelyBackoffice() would read the client's claim
+        // (the same rule as isAuthorized, 2026-12-09).
+        boolean backoffice = !LogoutUserId.isLogoutUserIdOrNull(userId) && ThreadLocalStateHolder.isEffectivelyBackoffice();
         return getOrComputeAuthorizations(userId, backoffice)
             .compose(pushObject -> pushAuthorizationsObject(pushObject, runId));
     }
