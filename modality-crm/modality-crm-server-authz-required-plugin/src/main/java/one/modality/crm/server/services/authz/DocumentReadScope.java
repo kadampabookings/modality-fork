@@ -133,7 +133,12 @@ final class DocumentReadScope {
      * {@code person_firstName}/{@code person_lastName} columns on {@code document} and joins no person at
      * all, so that root is not implicated. Revert the thing that broke, not the release.
      */
-    private static final Set<String> ENFORCED_ROOTS = Set.of();
+    // RE-ENFORCED on prod 2026-12-09, as its own commit and on its own evidence, as the javadoc above asks: /pay-cart
+    // reads through LoadCartBookingsMethodEndpoint (no Document statement from the browser), the 7-day prod census
+    // showed every member/guest/anonymous Document shape as one the rule narrows and none failing to compile, and
+    // the back-office misses it would refuse were one cache clear after a grant edit (2026-12-03 19:04, retriable).
+    // Still to SEE after the deploy: /pay-cart on a real prod cart, signed in on another account and signed out.
+    private static final Set<String> ENFORCED_ROOTS = Set.of("Document"); // prod: re-enforced 2026-12-09
 
     static boolean isEnforced(String entityName) {
         return ENFORCED_ROOTS.contains(entityName);

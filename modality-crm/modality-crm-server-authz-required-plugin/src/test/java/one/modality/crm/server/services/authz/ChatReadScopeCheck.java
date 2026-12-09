@@ -396,13 +396,12 @@ public class ChatReadScopeCheck {
         // inside an unrelated release. Person's tripwire held only because its line existed on BOTH
         // branches. A new file has nothing to disagree with -- so a new enforced root needs its assertion
         // written on the receiving branch BEFORE the merge, not after.
-        // REVERTED on prod the evening of 2026-11-30, hours after being enforced: it broke /pay-cart,
-        // whose read is rooted at this entity and authorised by a cart uuid rather than by the caller.
-        // DocumentReadScope.ENFORCED_ROOTS carries the incident, the production case that confirmed it,
-        // and the condition for putting it back. This assertion is the prod side of the tripwire and must
-        // diverge from staging's for the merge to keep conflicting.
-        check("Document is NOT enforced on prod \u2014 see DocumentReadScope before changing this",
-              !ChatReadScope.isEnforced("Document"));
+        // REVERTED on prod the evening of 2026-11-30 (it broke /pay-cart, whose read is authorised by a cart
+        // uuid rather than by the caller), RE-ENFORCED 2026-12-09 once /pay-cart reads through
+        // LoadCartBookingsMethodEndpoint. DocumentReadScope.ENFORCED_ROOTS carries the incident and the
+        // evidence. This message is the prod side of the tripwire and stays worded apart from staging's.
+        check("Document is ENFORCED on prod again (re-enforced 2026-12-09 \u2014 see DocumentReadScope)",
+              ChatReadScope.isEnforced("Document"));
         check("a member reads the bookings of the people on their own account",
               "person in (select p.id from Person p, Person o where o.frontendAccount=CALLER_ACCOUNT"
             + " and (p.id=o.id or p.accountPerson=o.id))",
