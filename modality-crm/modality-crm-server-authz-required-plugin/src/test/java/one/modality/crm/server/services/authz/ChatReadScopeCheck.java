@@ -281,12 +281,12 @@ public class ChatReadScopeCheck {
         // Unscoped until then: a member of staff granted one event read every centre's 1.39M lines, 6.7M
         // attendance days, 416k play records, 248k carts and 26k booking groups. The boundary is the one
         // Document and Person already draw: the events granted, directly or through an organisation.
-        String grantedBookings = "(select id from Document where " + ChatReadScope.GRANTED_EVENTS + ")";
+        // Paths to the booking's event, not nested subqueries: the subquery form built every granted line and
+        // booking before joining (3-10 s for one large event's attendance against 0.1-0.8 s unscoped).
         check("a back office reads the lines of its granted events' bookings",
-              "document in " + grantedBookings, dql("DocumentLine", ChatReadScope.BACKOFFICE));
+              "document." + ChatReadScope.GRANTED_EVENTS, dql("DocumentLine", ChatReadScope.BACKOFFICE));
         check("a back office reads the attendance of those lines",
-              "documentLine in (select id from DocumentLine where document in " + grantedBookings + ")",
-              dql("Attendance", ChatReadScope.BACKOFFICE));
+              "documentLine.document." + ChatReadScope.GRANTED_EVENTS, dql("Attendance", ChatReadScope.BACKOFFICE));
         // The SESSION's event, not the booking's: 9% of media rows on staging were played under a session of
         // another event, and every back-office media statement filters on scheduledItem.event.
         check("a back office reads the play records of its granted events' sessions",

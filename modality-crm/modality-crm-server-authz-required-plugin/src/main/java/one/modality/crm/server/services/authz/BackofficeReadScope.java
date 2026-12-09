@@ -40,6 +40,20 @@ import java.util.Set;
  *       {@code multipleBooking}): no measurable difference.</li>
  * </ul>
  *
+ * <h3>DocumentLine and Attendance follow the path, not a set (re-measured 2026-12-09, evening)</h3>
+ * <p>They were first written as nested subqueries ({@code documentLine in (select id from DocumentLine where
+ * document in (select id from Document where ...))}), and the figures above called Attendance "the same, at
+ * staging's noise". It was not. Deployed, a narrow-grant operator's whole-event Attendance count (event 480,
+ * 428,370 rows) took 3.0-10.4 s against 0.13-0.8 s unscoped, and timed out at 30 s through the bus: Postgres
+ * built the whole granted set of lines (~230k) and bookings (~117k) before joining, and every other subquery
+ * form measured the same (3.1-5.8 s). Written as a path to the booking's event, the only grant test left is on
+ * ~780 events and Postgres follows the indexes from each row: 184 ms warm against 132 ms unscoped, and 27 ms
+ * against 16 ms for a Gantt-style read by scheduled item that does not join the booking; same counts every
+ * way, 0 for an organisation outside the grant. A path rule needed the compiler to write a navigating
+ * condition on a JOINED table as one parenthesised group ({@code SqlBuild.compileScopeCondition}, webfx-stack,
+ * the same day) - it used to be refused. Scheduled items were rejected as the key: KBS2 events have none, they
+ * may be deleted later in an event's life, and meals and accommodation are shared across events.
+ *
  * <h3>MediaConsumption follows the SESSION's event, not the booking's</h3>
  * <p>37,048 of 416,388 media rows (9%) were played under a session of another event than the booking's —
  * recordings sold apart from the in-person event. Every back-office media statement filters on
@@ -93,9 +107,6 @@ final class BackofficeReadScope {
         return !ENFORCED_ROOTS.isEmpty();
     }
 
-    /** The bookings of the events the caller is granted, as a subquery over Document. */
-    private static final String GRANTED_BOOKINGS = "(select id from Document where " + ChatReadScope.GRANTED_EVENTS + ")";
-
     /**
      * The back-office rule for one class, or null when this scope does not own it.
      *
@@ -104,10 +115,11 @@ final class BackofficeReadScope {
      */
     static String conditionDql(String entityName) {
         switch (entityName) {
+            // Paths, not nested subqueries: see "DocumentLine and Attendance follow the path" above.
             case "DocumentLine":
-                return "document in " + GRANTED_BOOKINGS;
+                return "document." + ChatReadScope.GRANTED_EVENTS;
             case "Attendance":
-                return "documentLine in (select id from DocumentLine where document in " + GRANTED_BOOKINGS + ")";
+                return "documentLine.document." + ChatReadScope.GRANTED_EVENTS;
             case "MediaConsumption":
                 return "scheduledItem in (select id from ScheduledItem where " + ChatReadScope.GRANTED_EVENTS + ")";
             case "MultipleBooking":
