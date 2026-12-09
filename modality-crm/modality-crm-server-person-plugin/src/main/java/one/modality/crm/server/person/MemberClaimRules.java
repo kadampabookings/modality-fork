@@ -312,10 +312,11 @@ final class MemberClaimRules {
     /**
      * The write, then a read of what it actually linked.
      *
-     * <p>Read back rather than counted from the write: {@code getGeneratedKeys()} carries one value per
-     * result set and not per row, so it cannot say which rows a set-based update touched — the same
-     * trap as {@code SubmitResult.getRowCount()}. And the answer here is not a count but a LIST, since
-     * the screen sends a notice per claimed row.
+     * <p>Read back rather than counted from the write. Until 2026-12-09 {@code getGeneratedKeys()} carried one
+     * value per result set and not per row, so it could not say which rows a set-based update touched —
+     * the trap {@code SubmitResult.getRowCount()} shared. Both are fixed now, and this still reads back:
+     * the answer here is not a count but a LIST of rows as they stand, and a key list says only what this
+     * statement touched, which is a different sentence whenever another caller got there first.
      */
     private static Future<Object> run(Object callerPersonId, String address, Object callerAccountId,
                                       List<Object> narrowing, Object callerUserId, List<Object> expected) {

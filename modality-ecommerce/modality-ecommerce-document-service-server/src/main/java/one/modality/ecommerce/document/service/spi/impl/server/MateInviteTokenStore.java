@@ -39,13 +39,17 @@ import java.util.Base64;
  * about. {@code used_date} and {@code used_by_document_line_id} survive as an audit of the FIRST
  * follower only (see {@link #recordFirstUse}), not as a gate.
  *
- * <p><b>Why nothing here trusts a submit's row count.</b> {@code SubmitResult.getRowCount()} is NOT
- * rows-affected: {@code VertxSqlUtil.toWebFxSubmitResult} derives it by walking the RowSet chain,
- * which for a single statement has one element whatever the statement did. The first version of this
- * class gated the claim on that count, so the gate could never refuse: a spent token went on linking,
- * and a second and third mate were put into a room with one spare bed. Every check here now reads its
- * own effect back through the query path, where the row count is real. The same trap is documented in
- * {@code ModalityAuthSessionStore}.
+ * <p><b>Why nothing here trusts a submit's row count.</b> Until 2026-12-09,
+ * {@code SubmitResult.getRowCount()} was NOT rows-affected: {@code VertxSqlUtil.toWebFxSubmitResult}
+ * derived it by walking the RowSet chain, which for a single statement has one element whatever the
+ * statement did. The first version of this class gated the claim on that count, so the gate could never
+ * refuse: a spent token went on linking, and a second and third mate were put into a room with one spare
+ * bed. Every check here reads its own effect back through the query path instead.
+ *
+ * <p>{@code toWebFxSubmitResult} sums Vert.x's rows-affected now, so the count would answer honestly —
+ * and the read-backs stay. They are what turned a gate that could not refuse into one that does, this is
+ * the path that puts a stranger in somebody's room, and an extra round trip per claim is not worth
+ * anything measured against that. The same trap is documented in {@code ModalityAuthSessionStore}.
  */
 final class MateInviteTokenStore {
 
@@ -315,7 +319,8 @@ final class MateInviteTokenStore {
                               "and p.frontend_account_id = $2 limit 1")
                 .setParameters(ownerDocumentLineId, accountId)
                 .build())
-            // A QUERY's row count is real rows, unlike SubmitResult.getRowCount().
+            // A QUERY's row count has always been real rows; a submit's only since 2026-12-09, and this
+            // reads back through the query path regardless -- see the class javadoc.
             .map(rs -> rs.getRowCount() >= 1);
     }
 
@@ -584,9 +589,10 @@ final class MateInviteTokenStore {
         String match = revokeMatch(oneSlot);
         Object[] parameters = oneSlot ? new Object[] { documentId, mateSlot }
                                       : new Object[] { documentId };
-        // Counted BEFORE the update, which is the only way to say how many were stopped: afterwards
-        // there is nothing to tell a row this call revoked from one revoked last week, and
-        // SubmitResult.getRowCount counts RowSets rather than rows affected.
+        // Counted BEFORE the update, which is the only way to say how many were STOPPED: afterwards there
+        // is nothing to tell a row this call revoked from one revoked last week. SubmitResult.getRowCount
+        // counted RowSets rather than rows affected until 2026-12-09; even now it would answer the other
+        // question, since the update matches rows that were already revoked.
         return QueryService.executeQuery(new QueryArgumentBuilder()
                 .setDataSourceId(dataSourceId())
                 .setStatement("select count(*) from mate_invite_token where " + match)

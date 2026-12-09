@@ -52,8 +52,12 @@ import java.util.function.Supplier;
  * staging, 2026-10-28), so today they answer {@code notFound} too, and {@code ineligible} is the backstop for one
  * that ever does. Either way they are refused.
  *
- * <p><b>Classified before, never counted after.</b> {@code SubmitResult.getRowCount()} counts RowSets, not rows
- * (see MateInviteTokenStore), so the counts come from the classification. The UPDATE re-asserts every condition
+ * <p><b>Classified before, never counted after.</b> Until 2026-12-09 {@code SubmitResult.getRowCount()}
+ * counted RowSets, not rows (see MateInviteTokenStore), so the counts come from the classification. It
+ * reports rows-affected now and could supply them — but a count taken from the classification is the
+ * count of rows this call MEANT to change, which is what the reply is claiming; a rows-affected number
+ * would quietly answer a different question whenever the two disagree, and the paragraph below is about
+ * exactly when they do. The UPDATE re-asserts every condition
  * the classification applied — the organisation, eligibility, the payout amount, the closed event — so a row that
  * changed between the two statements is left alone rather than written; it is then reported as changed while
  * still as it was, which the page's own re-read corrects.

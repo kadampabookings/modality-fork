@@ -472,9 +472,11 @@ public final class AccountSignInRestrictionStore {
     /**
      * Whether the statement changed anything, read from the keys a {@code returning id} populates.
      *
-     * <p>Not from {@code getRowCount()}, which counts result SETS and is 1 for a single statement whether
-     * it matched a row or none — so a lift against an account with no restriction would otherwise report
-     * success, and the UI above it would tell somebody their password works again when nothing changed.
+     * <p>Not from {@code getRowCount()}, which until 2026-12-09 counted result SETS and was 1 for a single
+     * statement whether it matched a row or none — so a lift against an account with no restriction would
+     * otherwise have reported success, and the UI above it would have told somebody their password works
+     * again when nothing changed. It reports rows-affected now and would answer correctly; the keys stay,
+     * because this is the sentence that decides whether a person is told they can sign in.
      */
     private static boolean returnedARow(SubmitResult result) {
         return result != null && result.getGeneratedKeys() != null && result.getGeneratedKeys().length > 0;
