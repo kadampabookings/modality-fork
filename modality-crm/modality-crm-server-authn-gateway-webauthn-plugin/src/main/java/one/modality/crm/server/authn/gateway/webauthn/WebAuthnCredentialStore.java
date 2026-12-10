@@ -143,10 +143,11 @@ final class WebAuthnCredentialStore {
         "UPDATE webauthn_credential SET sign_count = GREATEST(sign_count, $1), last_used_at = now() WHERE id = $2";
 
     // Ownership lives IN the statement: a valid id belonging to someone else matches zero rows.
-    // The lowercase " returning id" is load-bearing: SubmitResult.getRowCount() counts result SETS
-    // (always 1 for a single statement — VertxSqlUtil.toWebFxSubmitResult), so affected-vs-not can
-    // only be observed through the generated keys that a " returning " statement populates: one key
-    // when the row matched, none when it did not.
+    // The lowercase " returning id" is load-bearing: until 2026-12-09, SubmitResult.getRowCount() counted
+    // result SETS (always 1 for a single statement — VertxSqlUtil.toWebFxSubmitResult), so affected-vs-not
+    // could only be observed through the generated keys that a " returning " statement populates: one key
+    // when the row matched, none when it did not. It reports rows-affected now; the keys stay, because
+    // this is the ownership check itself and it is already proven against them.
     // A REJECTED row ($3) cannot be deleted by its owner: the rejection stays on record instead
     // of being cleared by a delete-and-re-enrol from the same session that earned it.
     private static final String DELETE_OWNED_SQL =

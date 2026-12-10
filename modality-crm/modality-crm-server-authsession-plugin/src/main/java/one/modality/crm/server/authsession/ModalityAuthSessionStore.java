@@ -207,9 +207,10 @@ public final class ModalityAuthSessionStore implements SessionFamilyStore {
     /**
      * Counted separately, because the submit path cannot tell us how many rows went.
      *
-     * <p>{@code SubmitResult.getRowCount()} is not rows-affected: {@code VertxSqlUtil.toWebFxSubmitResult}
-     * derives it by walking the RowSet CHAIN, which for a single statement has one element whatever the
-     * statement did. Reporting that as a deletion count made the sweep claim it had removed a row every
+     * <p>Until 2026-12-09 {@code SubmitResult.getRowCount()} was not rows-affected:
+     * {@code VertxSqlUtil.toWebFxSubmitResult} derived it by walking the RowSet CHAIN, which for a single
+     * statement has one element whatever the statement did. Reporting that as a deletion count made the
+     * sweep claim it had removed a row every
      * hour while removing nothing — the precise failure a retention log exists to rule out, since it says
      * "personal data is being deleted" whether or not any is.
      *
@@ -217,6 +218,13 @@ public final class ModalityAuthSessionStore implements SessionFamilyStore {
      * data-modifying CTE read back through the QUERY path — would report honestly but would put a DELETE
      * through the door that has no write gate on it, which is not a habit worth forming in a codebase
      * trying to close that door.
+     *
+     * <p><b>Fixed in 2026-12-09</b>: {@code toWebFxSubmitResult} now sums Vert.x's own
+     * {@code rowCount()} across the chain, so a submit does answer with rows-affected. <b>The separate
+     * count is kept anyway.</b> It buys one round trip an hour on rows nothing reads, and spending that
+     * saving here would change what a retention log reports — the one number whose job is to prove that
+     * deletion happens, and which has already once said it did when it did not. Drop it only alongside a
+     * test that watches the number move.
      */
     private static final String COUNT_EXPIRED_SQL =
         "select count(*) from auth_session where absolute_expiry < now() - interval '1 day'" +

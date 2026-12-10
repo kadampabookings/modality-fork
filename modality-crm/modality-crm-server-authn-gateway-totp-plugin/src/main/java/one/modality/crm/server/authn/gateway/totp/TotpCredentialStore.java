@@ -32,9 +32,12 @@ import java.util.Locale;
  * {@code $n} placeholders, and raw-SQL results are read by column POSITION, in SELECT order.
  *
  * <p>The lowercase {@code " returning id"} on every statement whose outcome matters is load-bearing
- * rather than decoration: {@code SubmitResult.getRowCount()} counts result SETS (always 1 for a
- * single statement), so affected-vs-not can only be observed through the generated keys a
- * {@code returning} statement populates.
+ * rather than decoration: until 2026-12-09, {@code SubmitResult.getRowCount()} counted result SETS
+ * (always 1 for a single statement), so affected-vs-not could only be observed through the generated
+ * keys a {@code returning} statement populates. {@code toWebFxSubmitResult} now reports rows-affected,
+ * and the {@code returning} stays regardless: every statement here is written and checked against it,
+ * and on a path that decides whether a second factor is in force, an observation that has been proven
+ * to work beats a shorter one that has not.
  *
  * <p><b>Secrets never leave this class in the clear.</b> {@code secret_enc} is handed out as stored
  * and opened by {@link TotpSecretCipher}; backup codes are stored only as a salted SHA-256, and the

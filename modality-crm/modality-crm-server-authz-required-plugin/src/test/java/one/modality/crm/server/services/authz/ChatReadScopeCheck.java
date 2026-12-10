@@ -224,8 +224,7 @@ public class ChatReadScopeCheck {
               ChatReadScope.NOTHING, dql("MediaConsumption", ChatReadScope.GUEST));
         for (String entity : new String[] {"DocumentLine", "Attendance", "MediaConsumption"}) {
             check("a caller with no session reads no " + entity, ChatReadScope.NOTHING, dql(entity, ChatReadScope.ANONYMOUS));
-            check("the back office is not narrowed on " + entity + " by this change", dql(entity, ChatReadScope.BACKOFFICE) == null);
-            check("and nor is a platform super administrator", dql(entity, ChatReadScope.UNRESTRICTED) == null);
+            check("a platform super administrator is not narrowed on " + entity, dql(entity, ChatReadScope.UNRESTRICTED) == null);
         }
         // ENFORCED on prod since 2026-12-09, after a week of prod census (every member/guest shape WOULD SCOPE,
         // no rule failing to compile) -- the other half of BookingLineReadScope's tripwire. The message names
@@ -274,10 +273,54 @@ public class ChatReadScopeCheck {
               "id in (select cart from Document where person in " + mine + ")", dql("Cart", ChatReadScope.MEMBER));
         check("a guest reads the one cart of their link", "uuid = CALLER_CART_UUID", dql("Cart", ChatReadScope.GUEST));
         check("a caller with no session reads no cart", ChatReadScope.NOTHING, dql("Cart", ChatReadScope.ANONYMOUS));
-        check("the back office is not narrowed on Cart by this change", dql("Cart", ChatReadScope.BACKOFFICE) == null);
-        check("and nor is a platform super administrator", dql("Cart", ChatReadScope.UNRESTRICTED) == null);
+        check("a platform super administrator is not narrowed on Cart", dql("Cart", ChatReadScope.UNRESTRICTED) == null);
         // ENFORCED on staging -- the other half of CartReadScope's tripwire. Do not align it with prod's.
         check("Cart is ENFORCED on staging", ChatReadScope.isEnforced("Cart"));
+
+        // ── The back office's rows: booking lines, attendance, media, carts, groups (step 6, 2026-12-09) ──────
+        // Unscoped until then: a member of staff granted one event read every centre's 1.39M lines, 6.7M
+        // attendance days, 416k play records, 248k carts and 26k booking groups. The boundary is the one
+        // Document and Person already draw: the events granted, directly or through an organisation.
+        // Paths to the booking's event, not nested subqueries: the subquery form built every granted line and
+        // booking before joining (3-10 s for one large event's attendance against 0.1-0.8 s unscoped).
+        check("a back office reads the lines of its granted events' bookings",
+              "document." + ChatReadScope.GRANTED_EVENTS, dql("DocumentLine", ChatReadScope.BACKOFFICE));
+        check("a back office reads the attendance of those lines",
+              "documentLine.document." + ChatReadScope.GRANTED_EVENTS, dql("Attendance", ChatReadScope.BACKOFFICE));
+        // The SESSION's event, not the booking's: 9% of media rows on staging were played under a session of
+        // another event, and every back-office media statement filters on scheduledItem.event.
+        check("a back office reads the play records of its granted events' sessions",
+              "scheduledItem in (select id from ScheduledItem where " + ChatReadScope.GRANTED_EVENTS + ")",
+              dql("MediaConsumption", ChatReadScope.BACKOFFICE));
+        check("a back office reads the booking groups of its granted events",
+              ChatReadScope.GRANTED_EVENTS, dql("MultipleBooking", ChatReadScope.BACKOFFICE));
+        check("a back office reads the carts of its granted events' bookings",
+              "id in (select cart from Document where " + ChatReadScope.GRANTED_EVENTS + ")",
+              dql("Cart", ChatReadScope.BACKOFFICE));
+        for (String entity : new String[] {"DocumentLine", "Attendance", "MediaConsumption", "MultipleBooking", "Cart"}) {
+            String rule = dql(entity, ChatReadScope.BACKOFFICE);
+            check("the " + entity + " back-office rule is keyed on grants, never on an account or a cart link",
+                  rule.contains("CALLER_GRANTED_EVENTS") && rule.contains("CALLER_GRANTED_ORGANIZATIONS")
+                  && !rule.contains("CALLER_ACCOUNT") && !rule.contains("CALLER_CART_UUID"));
+            // THE OR TRAP, which kept MoneyTransfer out of this step: every `or` form of its rule measured 1-20 s
+            // for one booking's payments against 35-270 ms unscoped. None of these rules may carry one.
+            check("the " + entity + " back-office rule has no `or` outside the grant itself",
+                  !rule.replace(ChatReadScope.GRANTED_EVENTS, "").contains(" or "));
+        }
+        // MultipleBooking had no rule before: a member's, a guest's and an anonymous read are unchanged.
+        for (Object token : new Object[] {ChatReadScope.MEMBER, ChatReadScope.GUEST, ChatReadScope.ANONYMOUS, ChatReadScope.UNRESTRICTED})
+            check("MultipleBooking is still unscoped under " + token, dql("MultipleBooking", token) == null);
+        check("MoneyTransfer has no back-office rule yet (an `or` too slow to ship -- see BackofficeReadScope)",
+              dql("MoneyTransfer", ChatReadScope.BACKOFFICE) == null);
+        // The back-office half is switched APART from the class: the member's switch must not decide it.
+        check("a member's DocumentLine enforcement is the class's own switch",
+              ChatReadScope.isEnforced("DocumentLine", ChatReadScope.MEMBER) == ChatReadScope.isEnforced("DocumentLine"));
+        // OBSERVED on prod since 2026-12-10 (the merge that brought it here kept it off) -- the other half of
+        // BackofficeReadScope's tripwire. Enforcing it on prod is its own decision, on prod census evidence, and
+        // flips this assertion in the same commit. Do not align it with staging's.
+        for (String entity : new String[] {"DocumentLine", "Attendance", "MediaConsumption", "MultipleBooking", "Cart"})
+            check("the back-office " + entity + " rule is OBSERVED on prod, not enforced",
+                  !ChatReadScope.isEnforced(entity, ChatReadScope.BACKOFFICE));
 
         // ── Everything else is untouched ─────────────────────────────────────────────────────────────────
         check("an entity no scope owns still has no rule", dql("Organization", ChatReadScope.MEMBER) == null);

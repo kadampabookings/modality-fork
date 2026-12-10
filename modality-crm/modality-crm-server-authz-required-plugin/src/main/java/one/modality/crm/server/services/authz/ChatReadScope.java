@@ -151,6 +151,17 @@ final class ChatReadScope implements ClientReadScope.Provider, ClientScopeToken.
                || CartReadScope.isEnforced(entityName);
     }
 
+    /**
+     * Whether this root's condition is applied for THIS caller kind. The back-office half of the booking-line
+     * classes, Cart and MultipleBooking is switched apart from the class — see {@link BackofficeReadScope} for
+     * why — so a back office asks that scope's set, and every other caller the class's own.
+     */
+    static boolean isEnforced(String entityName, Object scopeToken) {
+        if (BACKOFFICE.equals(scopeToken) && BackofficeReadScope.owns(entityName))
+            return BackofficeReadScope.isEnforced(entityName);
+        return isEnforced(entityName);
+    }
+
     /** Any root enforced, here or in a delegate: what the token and the refusal seam derive from. */
     private static boolean enforcesAnything() {
         return !ENFORCED_ROOTS.isEmpty()
@@ -159,7 +170,8 @@ final class ChatReadScope implements ClientReadScope.Provider, ClientScopeToken.
                || HistoryReadScope.enforcesAnything()
                || BookingLineReadScope.enforcesAnything()
                || MemberRecordsReadScope.enforcesAnything()
-               || CartReadScope.enforcesAnything();
+               || CartReadScope.enforcesAnything()
+               || BackofficeReadScope.enforcesAnything();
     }
 
     /** True while any root is still only reported — kept for the checks and the boot line. */
@@ -632,7 +644,7 @@ final class ChatReadScope implements ClientReadScope.Provider, ClientScopeToken.
         } catch (RuntimeException e) {
             // Enforced and unparseable: fail the read. Returning null here would silently UNSCOPE it, which
             // is the one direction a broken scope must never take.
-            if (isEnforced(name))
+            if (isEnforced(name, scopeToken))
                 throw e;
             // Observing and unparseable: harmless, and said loudly. One line per statement shape, since an
             // unscoped compile is cached and this is not consulted again for that shape.
@@ -640,7 +652,7 @@ final class ChatReadScope implements ClientReadScope.Provider, ClientScopeToken.
                         + " — it would fail reads if enforced: " + e);
             return null;
         }
-        return isEnforced(name) ? condition : null;
+        return isEnforced(name, scopeToken) ? condition : null;
     }
 
     /**
@@ -655,7 +667,7 @@ final class ChatReadScope implements ClientReadScope.Provider, ClientScopeToken.
      * before, more than once; the check asserts this against the same regex the script uses.
      */
     static String logLine(String entityName, Object scopeToken) {
-        return logLine(isEnforced(entityName) ? "SCOPING" : "WOULD SCOPE", entityName, scopeToken);
+        return logLine(isEnforced(entityName, scopeToken) ? "SCOPING" : "WOULD SCOPE", entityName, scopeToken);
     }
 
     /**
@@ -712,6 +724,11 @@ final class ChatReadScope implements ClientReadScope.Provider, ClientScopeToken.
         boolean guest = GUEST.equals(scopeToken);
         if (!backoffice && !guest && !MEMBER.equals(scopeToken))
             return null; // not a scope this provider knows
+        if (backoffice && BackofficeReadScope.owns(entityName))
+            // The back-office half of the booking-line classes, Cart and MultipleBooking: its own rules and its
+            // own switch (isEnforced(String, Object)). MultipleBooking has no member rule and is not otherwise
+            // owned, so for every other caller it still falls through to the default's null, as before.
+            return BackofficeReadScope.conditionDql(entityName);
         String conversations = backoffice ? GRANTED_CONVERSATIONS : MY_CONVERSATIONS;
         switch (entityName) {
             case "Conversation":

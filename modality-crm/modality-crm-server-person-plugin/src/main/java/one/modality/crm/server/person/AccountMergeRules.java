@@ -303,11 +303,15 @@ final class AccountMergeRules {
     /**
      * Which of them really are removed now — read back, because the write cannot say.
      *
-     * <p>{@code getGeneratedKeys()} collects ONE value per result set and not per row
-     * ({@code VertxSqlUtil} calls {@code iterator.next()} once), so its length is 1 for any non-empty
+     * <p>Until 2026-12-09, {@code getGeneratedKeys()} collected ONE value per result set and not per row
+     * ({@code VertxSqlUtil} called {@code iterator.next()} once), so its length was 1 for any non-empty
      * update however many rows matched — the same trap as {@code SubmitResult.getRowCount}, one layer
-     * along. Counting from it would have told the screen that an account owner it named was removed
-     * when the statement's {@code owner = false} had skipped them.
+     * along. Counting from it told the screen that an account owner it named was removed when the
+     * statement's {@code owner = false} had skipped them.
+     *
+     * <p>Both are fixed now and the read-back stays. It answers the question actually asked — which of
+     * these ids are removed <i>as things stand</i> — and a key list only ever says what this statement
+     * touched, which is a different sentence whenever another caller got there first.
      *
      * @return the ids that are removed, which the screen uses instead of the ids it asked about
      */
