@@ -70,6 +70,41 @@ public final class StripeRestApiJob implements ApplicationJob {
     private static final String STRIPE_LIVE_WEBHOOK_ENDPOINT    = "/payment/stripe/live/webhook";
     private static final String STRIPE_SANDBOX_WEBHOOK_ENDPOINT = "/payment/stripe/sandbox/webhook";
 
+    /**
+     * Does a delivery with <b>no configured {@code webhook_secret}</b> get refused?
+     *
+     * <h3>Why this is off, and what has to be true before it goes on</h3>
+     *
+     * <p>A secret that exists is already enforced: a bad signature has always been a refusal. This
+     * constant governs only the other case — an account with no secret at all — and that case is
+     * currently <b>every</b> account. At the last count 0 of 8 Stripe accounts had a
+     * {@code webhook_secret}, 3 of which hold an {@code api_secret_key} and take real money. So
+     * turning this on before those rows exist would not harden anything; it would stop every Stripe
+     * payment status update, and the symptom (bookings quietly not showing as paid) looks like a
+     * booking bug rather than a control working as designed.
+     *
+     * <p>A compile-time constant rather than configuration, following the house pattern in
+     * {@code NoPrincipalReadPolicy}: turning it on should be a change somebody reviews, not a
+     * silent flip in an environment. The observing line exists first for the same reason it does
+     * there — so the logs can be read before the refusals start.
+     *
+     * <h3>The order, which matters</h3>
+     *
+     * <ol>
+     *   <li>Create one {@code webhook_secret} GatewayParameter per Stripe account <b>per mode</b> —
+     *       never one row with both {@code live} and {@code test} set, or the staging anonymiser
+     *       overwrites its value with the literal {@code ANONYMISED} and staging then mismatches
+     *       every sandbox delivery with nothing in the logs to say why.</li>
+     *   <li>Watch the observing warnings stop. A remaining warning names an account still missing a
+     *       row, and is exactly the breakage this constant would otherwise have caused.</li>
+     *   <li>Then flip this to {@code true}, in its own reviewable commit.</li>
+     * </ol>
+     *
+     * <p>Note what does <em>not</em> wait on this: {@link #proveIntentBelongsToPayment} is written
+     * to stand on its own, precisely because the signature is unverified today.
+     */
+    static final boolean ENFORCING = false;
+
     private static final String STRIPE_SIGNATURE_HEADER = "Stripe-Signature";
 
     private static final SystemUserId STRIPE_HISTORY_USER_ID = new SystemUserId(StripePaymentGateway.GATEWAY_NAME);
@@ -182,15 +217,20 @@ public final class StripeRestApiJob implements ApplicationJob {
             // Step 2: load the account's api_secret_key (and webhook_secret if present).
             .compose(located -> loadAccountParameters(located.payment(), live, logPrefix)
                 .compose(accountParams -> {
-                    // Step 3: verify the webhook signature when a secret is configured.
+                    // Step 3: the signature. A secret that exists has always been enforced; what
+                    // ENFORCING decides is whether a MISSING secret is a refusal or a shrug.
                     if (accountParams.webhookSecret() != null) {
                         try {
                             Webhook.constructEvent(textPayload, sigHeader, accountParams.webhookSecret());
                         } catch (SignatureVerificationException ex) {
                             return Future.failedFuture(logPrefix + "Signature verification failed: " + ex.getMessage());
                         }
+                    } else if (ENFORCING) {
+                        return Future.failedFuture(logPrefix + "⛔️  Refusing: no webhook_secret is configured for this account, "
+                            + "so this delivery cannot be authenticated at all");
                     } else {
-                        Console.warn(logPrefix + "No webhook_secret configured — skipping signature verification (best-effort mode)");
+                        Console.warn(logPrefix + "⚠️  No webhook_secret configured — the signature is NOT being verified (observing). "
+                            + "This delivery is accepted on the strength of the binding check alone.");
                     }
                     // Step 4: re-fetch the authoritative PaymentIntent from Stripe.
                     return executeBlocking(() -> retrievePaymentIntent(target, accountParams.apiSecretKey()))
