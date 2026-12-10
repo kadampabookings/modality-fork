@@ -3,6 +3,7 @@ package one.modality.ecommerce.payment.server.gateway.impl.stripe;
 import com.stripe.StripeClient;
 import com.stripe.exception.SignatureVerificationException;
 import com.stripe.model.PaymentIntent;
+import com.stripe.model.checkout.Session;
 import com.stripe.net.Webhook;
 import dev.webfx.platform.ast.AST;
 import dev.webfx.platform.ast.ReadOnlyAstObject;
@@ -46,10 +47,19 @@ import static one.modality.ecommerce.payment.server.gateway.impl.stripe.StripeAs
  * </ul>
  *
  * <p>Webhook handling intentionally re-fetches the PaymentIntent from Stripe before updating the
- * DB, so the source of truth is Stripe's API rather than the (untrusted) webhook payload — matches
- * the pattern used in the Square plugin. Signature verification is best-effort: if the account has
- * a {@code webhook_secret} GatewayParameter, the signature is required; otherwise a warning is
- * logged and processing continues.
+ * DB, so the <b>status</b> comes from Stripe's API rather than from the (untrusted) webhook payload.
+ * Be precise about what that does and does not buy, because the earlier wording here claimed more
+ * than it delivered and the claim outlived the gap it was hiding: re-fetching makes the status
+ * authoritative, it does NOT make the PAIRING authoritative. The payload picks both which intent to
+ * fetch and which of our rows to write, so the two can be taken from different payments unless
+ * something checks. {@link #proveIntentBelongsToPayment} is that check, and its javadoc carries the
+ * attack it exists for.
+ *
+ * <p>Signature verification is still best-effort: if the account has a {@code webhook_secret}
+ * GatewayParameter the signature is required, otherwise a warning is logged and processing
+ * continues. No account has one today, so that branch is the normal case rather than the exception
+ * — which is why the binding check above is written to stand on its own, without assuming a
+ * signature was ever verified.
  *
  * @author Bruno Salmon
  */
@@ -170,7 +180,7 @@ public final class StripeRestApiJob implements ApplicationJob {
         // Step 1: locate the MoneyTransfer in our DB.
         return locateMoneyTransfer(target, logPrefix)
             // Step 2: load the account's api_secret_key (and webhook_secret if present).
-            .compose(payment -> loadAccountParameters(payment, live, logPrefix)
+            .compose(located -> loadAccountParameters(located.payment(), live, logPrefix)
                 .compose(accountParams -> {
                     // Step 3: verify the webhook signature when a secret is configured.
                     if (accountParams.webhookSecret() != null) {
@@ -184,12 +194,14 @@ public final class StripeRestApiJob implements ApplicationJob {
                     }
                     // Step 4: re-fetch the authoritative PaymentIntent from Stripe.
                     return executeBlocking(() -> retrievePaymentIntent(target, accountParams.apiSecretKey()))
-                        // Step 5: write the new status into the DB.
-                        .compose(paymentIntent -> updatePaymentStatus(payment, paymentIntent, textPayload, target.formType(), logPrefix));
+                        // Step 5: prove the intent we just fetched is really THIS payment's intent.
+                        .compose(paymentIntent -> proveIntentBelongsToPayment(located, target, paymentIntent, accountParams, logPrefix)
+                            // Step 6: write the new status into the DB.
+                            .compose(ignored -> updatePaymentStatus(located.payment(), paymentIntent, textPayload, target.formType(), logPrefix)));
                 }));
     }
 
-    private static Future<MoneyTransfer> locateMoneyTransfer(WebhookTarget target, String logPrefix) {
+    private static Future<LocatedPayment> locateMoneyTransfer(WebhookTarget target, String logPrefix) {
         EntityStore store = EntityStore.create();
         // Prefer the transactionRef lookup (set by completePayment on the embedded flow).
         if (target.paymentIntentId() != null) {
@@ -197,7 +209,8 @@ public final class StripeRestApiJob implements ApplicationJob {
                 .compose(matches -> {
                     MoneyTransfer payment = Collections.first(matches);
                     if (payment != null)
-                        return Future.succeededFuture(payment);
+                        // OUR row names this intent, so the link is a fact we already hold.
+                        return Future.succeededFuture(new LocatedPayment(payment, Binding.PROVEN_BY_TRANSACTION_REF));
                     // Fall back to the modality paymentId carried in metadata / client_reference_id
                     // — needed for the redirect flow where completePayment never runs.
                     if (target.modalityPaymentId() == null)
@@ -207,7 +220,8 @@ public final class StripeRestApiJob implements ApplicationJob {
                             MoneyTransfer found = Collections.first(byId);
                             if (found == null)
                                 throw new RuntimeException(logPrefix + "Could not find MoneyTransfer for modalityPaymentId=" + target.modalityPaymentId());
-                            return found;
+                            // The payload PICKED this row. Nothing is proven yet.
+                            return new LocatedPayment(found, Binding.CLAIMED_BY_PAYLOAD);
                         });
                 });
         }
@@ -218,7 +232,7 @@ public final class StripeRestApiJob implements ApplicationJob {
                     MoneyTransfer payment = Collections.first(matches);
                     if (payment == null)
                         throw new RuntimeException(logPrefix + "Could not find MoneyTransfer for modalityPaymentId=" + target.modalityPaymentId());
-                    return payment;
+                    return new LocatedPayment(payment, Binding.CLAIMED_BY_PAYLOAD);
                 });
         }
         return Future.failedFuture(logPrefix + "Webhook target has neither paymentIntentId nor modalityPaymentId");
@@ -241,6 +255,127 @@ public final class StripeRestApiJob implements ApplicationJob {
                     throw new RuntimeException(logPrefix + "No api_secret_key found for the payment's Stripe account (live=" + live + ")");
                 return new AccountParameters(apiSecretKey, webhookSecret);
             });
+    }
+
+    /**
+     * Proves that the PaymentIntent just fetched from Stripe is really the intent belonging to the
+     * MoneyTransfer we are about to update — <b>not merely a real intent on the same account</b>.
+     *
+     * <h3>Why re-fetching is not enough on its own</h3>
+     *
+     * <p>Step 4 makes the <em>status</em> authoritative: it comes from Stripe over TLS with the
+     * account's own key, so a forged webhook cannot invent a success. It does not make the
+     * <em>pairing</em> authoritative, and the payload chooses both halves of it: which intent to
+     * fetch ({@code paymentIntentId}) and which of our rows to write ({@code modality_paymentId} /
+     * {@code client_reference_id}). Left unchecked, the two can be taken from different payments.
+     *
+     * <p>Concretely, and the reason this method exists: pay a small amount to a centre and abandon
+     * the return leg, so the intent succeeds while {@code completePayment} never records it as a
+     * {@code transactionRef} — a state this file documents elsewhere as expected. Then post a
+     * webhook naming that intent and somebody else's payment id. Stripe truthfully answers
+     * "succeeded", and the success lands on the other person's booking, whose deposit
+     * {@code defer_compute_document_deposit} then sums as paid. MoneyTransfer ids are sequential.
+     *
+     * <h3>What counts as proof</h3>
+     *
+     * <p>Only a value that came back <b>from Stripe</b>, never one taken from the request body:
+     * <ul>
+     *   <li><b>Already proven</b> — the row was found by {@code transactionRef = the intent id}, so
+     *       our own database names this intent. Nothing further to ask.</li>
+     *   <li><b>Embedded flow</b> — {@code createPaymentIntent} writes our payment id into the
+     *       intent's {@code modality_paymentId} metadata, and step 4 read that metadata back from
+     *       Stripe. It must name the row being updated.</li>
+     *   <li><b>Checkout flow</b> — Checkout creates the intent, so it carries no metadata of ours;
+     *       the id lives on the Session as {@code client_reference_id}. So fetch the Session too
+     *       and require BOTH that it names this row AND that its {@code payment_intent} is the
+     *       intent we fetched. The second half matters: without it, quoting a victim's session id
+     *       beside an attacker's intent would still pass.</li>
+     * </ul>
+     *
+     * <p>Anything else — no metadata and no session id, a mismatch, a session that cannot be
+     * read — is refused. The webhook is then not applied, which for a genuine delivery means a
+     * status update is missed and logged, recoverable and visible; the alternative is writing a
+     * success onto a row nothing has tied to the money.
+     */
+    private static Future<Void> proveIntentBelongsToPayment(LocatedPayment located, WebhookTarget target, PaymentIntent paymentIntent, AccountParameters accountParams, String logPrefix) {
+        Object paymentPk = located.payment().getPrimaryKey(); // Object local on purpose: String.valueOf on a generic getter infers char[]
+        Map<String, String> metadata = paymentIntent.getMetadata();
+        String intentSaysPaymentId = metadata == null ? null : metadata.get("modality_paymentId");
+        switch (judgeIntent(located.binding(), paymentPk, intentSaysPaymentId, target.sessionId())) {
+            case ACCEPT:
+                return Future.succeededFuture();
+            case REFUSE_WRONG_PAYMENT:
+                // The intent is real and belongs to this Stripe account -- but to a DIFFERENT payment
+                // of ours. That is the confused-deputy case, not a configuration problem.
+                return Future.failedFuture(logPrefix + "⛔️  Refusing: intent " + paymentIntent.getId()
+                    + " belongs to payment " + intentSaysPaymentId + ", not to payment " + paymentPk);
+            case REFUSE_NOTHING_TO_CHECK:
+                return Future.failedFuture(logPrefix + "⛔️  Refusing: intent " + paymentIntent.getId()
+                    + " carries no modality_paymentId and the event names no Checkout session, so nothing ties it to payment " + paymentPk);
+            case ASK_CHECKOUT_SESSION:
+                return executeBlocking(() -> retrieveCheckoutSession(target.sessionId(), accountParams.apiSecretKey()))
+                    .compose(session -> sessionProves(paymentPk, session.getClientReferenceId(), session.getPaymentIntent(), paymentIntent.getId())
+                        ? Future.<Void>succeededFuture()
+                        : Future.<Void>failedFuture(logPrefix + "⛔️  Refusing: Checkout session " + target.sessionId()
+                            + " references payment " + session.getClientReferenceId() + " and intent " + session.getPaymentIntent()
+                            + "; expected payment " + paymentPk + " and intent " + paymentIntent.getId()));
+            default:
+                // A verdict added later lands here and is REFUSED, rather than inheriting whichever
+                // arm happened to be written last. The write path is the wrong place to be generous
+                // about a case nobody has thought about yet.
+                return Future.failedFuture(logPrefix + "⛔️  Refusing: unhandled binding verdict for payment " + paymentPk);
+        }
+    }
+
+    /** What the binding evidence supports, decided without touching Stripe or the database. */
+    enum BindingVerdict { ACCEPT, REFUSE_WRONG_PAYMENT, REFUSE_NOTHING_TO_CHECK, ASK_CHECKOUT_SESSION }
+
+    /**
+     * The policy half of {@link #proveIntentBelongsToPayment}, kept free of entities and Stripe
+     * objects so the checks can walk every branch offline. Note what is NOT an input: anything
+     * read from the request body. {@code intentSaysPaymentId} is metadata Stripe returned.
+     */
+    static BindingVerdict judgeIntent(Binding binding, Object paymentPk, String intentSaysPaymentId, String sessionId) {
+        if (binding == Binding.PROVEN_BY_TRANSACTION_REF)
+            return BindingVerdict.ACCEPT;
+        if (intentSaysPaymentId != null)
+            return sameId(paymentPk, intentSaysPaymentId) ? BindingVerdict.ACCEPT : BindingVerdict.REFUSE_WRONG_PAYMENT;
+        return sessionId != null ? BindingVerdict.ASK_CHECKOUT_SESSION : BindingVerdict.REFUSE_NOTHING_TO_CHECK;
+    }
+
+    /**
+     * Both halves must hold, and the second is the one that is easy to leave out: a victim's session
+     * id quoted beside an attacker's intent would otherwise pass the first.
+     */
+    static boolean sessionProves(Object paymentPk, String sessionClientReferenceId, String sessionPaymentIntentId, String fetchedIntentId) {
+        return sameId(paymentPk, sessionClientReferenceId)
+            && sessionPaymentIntentId != null
+            && sessionPaymentIntentId.equals(fetchedIntentId);
+    }
+
+    /**
+     * Our payment id as Stripe holds it (always a String there) against the row's primary key.
+     * Exact match first; a numeric comparison only as a fallback, so that an Integer/Long/text
+     * difference in how the id was written cannot refuse a genuine payment, while nothing looser
+     * than numeric equality is ever accepted.
+     */
+    static boolean sameId(Object paymentPk, String stripeSideId) {
+        if (stripeSideId == null)
+            return false;
+        String pk = String.valueOf(paymentPk).trim();
+        String other = stripeSideId.trim();
+        if (pk.equals(other))
+            return true;
+        try {
+            return new java.math.BigDecimal(pk).compareTo(new java.math.BigDecimal(other)) == 0;
+        } catch (NumberFormatException e) {
+            return false;
+        }
+    }
+
+    private static Session retrieveCheckoutSession(String sessionId, String apiSecretKey) throws Exception {
+        StripeClient client = new StripeClient(apiSecretKey);
+        return client.v1().checkout().sessions().retrieve(sessionId, retryingRequestOptions(null));
     }
 
     private static PaymentIntent retrievePaymentIntent(WebhookTarget target, String apiSecretKey) throws Exception {
@@ -296,12 +431,15 @@ public final class StripeRestApiJob implements ApplicationJob {
         if (eventType != null && eventType.startsWith("payment_intent.")) {
             String paymentIntentId = object.getString("id");
             String modalityPaymentId = AST.lookupString(object, "metadata.modality_paymentId");
-            return new WebhookTarget(paymentIntentId, modalityPaymentId, PaymentFormType.EMBEDDED);
+            // No session id on a payment_intent.* event: if this metadata is a forgery there is
+            // nothing left to prove the link with, and proveIntentBelongsToPayment refuses.
+            return new WebhookTarget(paymentIntentId, modalityPaymentId, null, PaymentFormType.EMBEDDED);
         }
         if (eventType != null && eventType.startsWith("checkout.session.")) {
             String paymentIntentId = object.getString("payment_intent");
             String modalityPaymentId = object.getString("client_reference_id");
-            return new WebhookTarget(paymentIntentId, modalityPaymentId, PaymentFormType.REDIRECTED);
+            // Both of those came from the body; the session id is what lets us ask Stripe itself.
+            return new WebhookTarget(paymentIntentId, modalityPaymentId, object.getString("id"), PaymentFormType.REDIRECTED);
         }
         return null;
     }
@@ -312,7 +450,17 @@ public final class StripeRestApiJob implements ApplicationJob {
     }
 
     /** A webhook event resolved to enough info to find the matching MoneyTransfer in our DB. */
-    record WebhookTarget(String paymentIntentId, String modalityPaymentId, PaymentFormType formType) {}
+    record WebhookTarget(String paymentIntentId, String modalityPaymentId, String sessionId, PaymentFormType formType) {}
+
+    /** How a MoneyTransfer was found, which decides whether the link still has to be proven. */
+    enum Binding {
+        /** Found by {@code transactionRef} = the intent id: our own row names this intent. */
+        PROVEN_BY_TRANSACTION_REF,
+        /** Found by an id the (untrusted) payload supplied: proof must come from Stripe. */
+        CLAIMED_BY_PAYLOAD
+    }
+
+    private record LocatedPayment(MoneyTransfer payment, Binding binding) {}
 
     private record AccountParameters(String apiSecretKey, String webhookSecret) {}
 }
