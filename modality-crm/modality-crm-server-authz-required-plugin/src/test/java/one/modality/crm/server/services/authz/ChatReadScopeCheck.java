@@ -36,8 +36,10 @@ public class ChatReadScopeCheck {
               "message in (select id from ChatMessage where conversation in"
             + " (select id from Conversation where viewerPerson=CALLER_PERSON))",
               dql("ChatMessageReaction", ChatReadScope.MEMBER));
-        check("a member reads only agents' presence, never another viewer's last-seen",
-              "agent", dql("ChatPresence", ChatReadScope.MEMBER));
+        // Agents' presence, AND the member's own heartbeat row: use-presence-heartbeat looks it up before
+        // updating it, and the rule that was `agent` alone hid it -- every heartbeat would have inserted anew.
+        check("a member reads agents' presence and their own heartbeat, never another viewer's last-seen",
+              "agent or person=CALLER_PERSON", dql("ChatPresence", ChatReadScope.MEMBER));
         check("and only their own participant row",
               "person=CALLER_PERSON", dql("ConversationParticipant", ChatReadScope.MEMBER));
 
@@ -60,9 +62,16 @@ public class ChatReadScopeCheck {
               "conversation in (select id from Conversation where " + grantedEvents + ")",
               dql("ChatMessage", ChatReadScope.BACKOFFICE));
         check("presence too", grantedEvents, dql("ChatPresence", ChatReadScope.BACKOFFICE));
+        // NOT the caller's own row: the back office reads the MEMBER's participant row, the read cursor that
+        // says how far the member has read (use-viewer-read-cursor). The rule that was person=CALLER_PERSON
+        // here too would have blanked it. So the boundary is the conversation, as for its messages.
+        check("and participants through those conversations, the member's read cursor included",
+              "conversation in (select id from Conversation where " + grantedEvents + ")",
+              dql("ConversationParticipant", ChatReadScope.BACKOFFICE));
         // The organisation arm must be a SUBQUERY: event.organization is a path, and a path in a scope
         // condition is refused at both injection points.
-        for (String entity : new String[] {"Conversation", "ChatMessage", "ChatMessageReaction", "ChatPresence"})
+        for (String entity : new String[] {"Conversation", "ChatMessage", "ChatMessageReaction",
+                                           "ConversationParticipant", "ChatPresence"})
             check("the organisation arm never navigates (" + entity + ")",
                   !String.valueOf(dql(entity, ChatReadScope.BACKOFFICE)).contains("event.organization"));
 
@@ -360,11 +369,12 @@ public class ChatReadScopeCheck {
         for (String entity : new String[] {"Conversation", "ChatMessage", "ChatMessageReaction"})
             check("the first flip's roots are enforced (" + entity + ")",
                   ChatReadScope.isEnforced(entity));
-        // The two nobody has asked the question of yet — ConversationParticipant is read only as the
-        // caller's own row today, ChatPresence is about agents rather than a conversation.
+        // The two left out "because nobody had asked the question of them yet", until an ordinary member
+        // read every row of both on staging (2026-12-10): who took part in which support chat, and when
+        // 1,227 people were last seen in one.
         for (String entity : new String[] {"ConversationParticipant", "ChatPresence"})
-            check("and a root outside the first flip is not (" + entity + ")",
-                  !ChatReadScope.isEnforced(entity));
+            check("and the participant and presence roots are enforced too (" + entity + ")",
+                  ChatReadScope.isEnforced(entity));
         check("an entity no scope owns is not enforced either",
               !ChatReadScope.isEnforced("Organization"));
 
@@ -452,7 +462,7 @@ public class ChatReadScopeCheck {
         check("an enforced root reports SCOPING",
               ChatReadScope.logLine("Conversation", ChatReadScope.MEMBER).contains("SCOPING READ"));
         check("and one outside the flip still reports WOULD SCOPE, so ONE census tells them apart per root",
-              ChatReadScope.logLine("ChatPresence", ChatReadScope.MEMBER).contains("WOULD SCOPE READ"));
+              ChatReadScope.logLine("History", ChatReadScope.MEMBER).contains("WOULD SCOPE READ"));
 
         // ── The anonymous arm (2026-11-30) ─────────────────────────────────────
         // A caller with no usable principal fell through to MEMBER, whose rules bind a null
