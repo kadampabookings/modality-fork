@@ -24,6 +24,8 @@ import one.modality.ecommerce.payment.PaymentStatus;
 import one.modality.ecommerce.payment.UpdatePaymentStatusArgument;
 import one.modality.ecommerce.payment.server.gateway.GatewayCompletePaymentResult;
 import one.modality.ecommerce.payment.server.gateway.impl.util.RestApiOneTimeHtmlResponsesCache;
+import one.modality.ecommerce.payment.server.gateway.impl.util.WebhookRequestOrigin;
+import one.modality.ecommerce.payment.server.gateway.impl.util.WebhookVerificationOutcome;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -108,6 +110,11 @@ public final class PayPalRestApiJob implements ApplicationJob {
         router.route(PAYPAL_SANDBOX_WEBHOOK_ENDPOINT)
             .handler(BodyHandler.create())
             .handler(ctx -> handleWebhook(ctx, false));
+
+        // Loads the webhook ids into memory and keeps them fresh. A timer, never the request path:
+        // this endpoint is unauthenticated, so anything a request can trigger, anyone can trigger
+        // (see WebhookSecretSnapshot, and PayPalWebhookVerifier on why the postback was rejected).
+        PayPalWebhookVerifier.startPeriodicRefresh();
     }
 
     /**
@@ -248,8 +255,75 @@ public final class PayPalRestApiJob implements ApplicationJob {
             });
     }
 
+    /**
+     * Verifies the delivery, records the outcome, then processes it regardless.
+     *
+     * <p>WARN-ONLY. Enforcement is a later stage, decided per money account after the payment has
+     * been resolved — see docs/security/payment-webhook-authentication.md. Nothing here may start
+     * refusing by accident.
+     *
+     * <p>The raw body is read before anything parses it, because the CRC32 inside PayPal's signed
+     * string is taken over the bytes exactly as they arrived.
+     */
     private static void handleWebhook(RoutingContext ctx, boolean live) {
-        JsonObject vertxPayload = ctx.body().asJsonObject();
+        String rawBody = ctx.body().asString();
+        PayPalWebhookVerifier.SignatureHeaders headers = new PayPalWebhookVerifier.SignatureHeaders(
+            ctx.request().getHeader(PayPalWebhookVerifier.TRANSMISSION_ID_HEADER),
+            ctx.request().getHeader(PayPalWebhookVerifier.TRANSMISSION_TIME_HEADER),
+            ctx.request().getHeader(PayPalWebhookVerifier.TRANSMISSION_SIG_HEADER),
+            ctx.request().getHeader(PayPalWebhookVerifier.CERT_URL_HEADER),
+            ctx.request().getHeader(PayPalWebhookVerifier.AUTH_ALGO_HEADER));
+        Future<WebhookVerificationOutcome> verification;
+        try {
+            verification = PayPalWebhookVerifier.verify(headers, rawBody, live);
+        } catch (RuntimeException e) {
+            // Warn-only must never be the reason an event goes unprocessed, so the invariant is
+            // enforced here rather than reasoned about. Everything in the verifier returns a Future,
+            // but the certificate fetch can still throw synchronously on a URL that java.net.URI
+            // accepts and the HTTP client does not -- and that URL is chosen by the caller.
+            Console.warn("[PayPal] webhook verify - threw before it could answer: " + e);
+            verification = Future.succeededFuture(WebhookVerificationOutcome.ERROR);
+        }
+        verification
+            .otherwise(e -> WebhookVerificationOutcome.ERROR) // a verifier that fails never blocks the event
+            .onComplete(ar -> {
+                logVerification(ar.succeeded() ? ar.result() : WebhookVerificationOutcome.ERROR, ctx, live);
+                processWebhook(ctx, live);
+            });
+    }
+
+    /**
+     * One line per delivery, with what is known at verification time. The pair (result, source) is
+     * what separates a wrong webhook id — which fails every delivery of a mode, all of them from
+     * PayPal's own addresses — from a forgery, which is a handful against a background of VERIFIED.
+     */
+    private static void logVerification(WebhookVerificationOutcome outcome, RoutingContext ctx, boolean live) {
+        String line = "[PayPal] " + (live ? "Live" : "Sandbox") + " webhook verify - result=" + outcome
+            + " transmission=" + ctx.request().getHeader(PayPalWebhookVerifier.TRANSMISSION_ID_HEADER)
+            + " source=" + WebhookRequestOrigin.of(
+                ctx.request().headers().getAll("X-Forwarded-For"),
+                ctx.request().remoteAddress() == null ? null : ctx.request().remoteAddress().hostAddress())
+            + " config=" + PayPalWebhookVerifier.configurationDescription(live);
+        if (outcome.isVerified())
+            Console.log(line);
+        else
+            Console.warn(line);
+    }
+
+    private static void processWebhook(RoutingContext ctx, boolean live) {
+        JsonObject vertxPayload;
+        try {
+            vertxPayload = ctx.body().asJsonObject();
+        } catch (RuntimeException e) {
+            // This parse used to sit directly in the route handler, where a DecodeException at least
+            // reached the router. Verification moved it inside a Future callback, and a throw THERE is
+            // caught by nobody: the response is never written and the caller waits out its timeout.
+            // Introduced by this change, found by the security review, and the reason the guard exists
+            // on both gateways now rather than only on Square.
+            Console.warn("[PayPal] " + (live ? "Live" : "Sandbox") + " webhook - body is not JSON; answering 400");
+            ctx.response().setStatusCode(HttpResponseStatus.BAD_REQUEST_400).end();
+            return;
+        }
         String textPayload = vertxPayload != null ? vertxPayload.encode() : ctx.body().asString();
         ReadOnlyAstObject payload = AST.createObject(vertxPayload);
         String logPrefix = "[PayPal] " + (live ? "Live" : "Sandbox") + " webhook - ";
