@@ -13,6 +13,25 @@ import java.util.ServiceLoader;
  */
 public final class PaymentService {
 
+    /**
+     * The opening words of the failure {@link #updatePaymentStatus} answers when the payment row it was
+     * asked to change is not there, and the mark a gateway webhook handler matches to tell that apart
+     * from a transient fault.
+     *
+     * <p><b>Why a message and not an exception type.</b> The handlers already classify by message
+     * ({@code ex.getMessage().contains("No referenceId was found")}), and one idiom that everybody reads
+     * beats two. A constant rather than three typed literals: the producer and both consumers are in
+     * different modules, and a literal that drifts fails SILENTLY — the webhook answers 500 again and the
+     * classification quietly stops working, which is the failure this was introduced to prevent.
+     *
+     * <p><b>Why it must stay a permanent verdict.</b> A 500 asks the gateway to retry, and this condition
+     * does not heal: the row will still be missing on the fifth delivery and the fiftieth. See the
+     * {@code No referenceId} precedent in {@code SquareRestApiJob}, where an expected outcome logged at
+     * ERROR reached 363 lines a day and 92% of the error channel, burying 180 genuine authorization
+     * failures behind it.
+     */
+    public static final String PAYMENT_ROW_NOT_UPDATED = "Payment row not updated";
+
     private static PaymentServiceProvider getProvider() {
         return SingleServiceProvider.getProvider(PaymentServiceProvider.class, () -> ServiceLoader.load(PaymentServiceProvider.class));
     }

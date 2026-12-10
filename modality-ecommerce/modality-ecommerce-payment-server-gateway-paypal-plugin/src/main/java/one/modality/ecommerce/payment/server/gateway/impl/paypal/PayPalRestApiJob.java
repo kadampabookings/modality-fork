@@ -276,8 +276,20 @@ public final class PayPalRestApiJob implements ApplicationJob {
         result
             .onSuccess(v -> ctx.response().setStatusCode(HttpResponseStatus.OK_200).end())
             .onFailure(ex -> {
-                Console.error(logPrefix + "An error occurred while processing the PayPal webhook", ex);
-                ctx.response().setStatusCode(HttpResponseStatus.INTERNAL_SERVER_ERROR_500).end();
+                String message = ex.getMessage() == null ? "" : ex.getMessage();
+                if (message.contains(PaymentService.PAYMENT_ROW_NOT_UPDATED)) {
+                    // PERMANENT, so 200 rather than 500. A 500 asks PayPal to redeliver, and this condition
+                    // does not heal: the row will still be missing on the fifth delivery and the fiftieth.
+                    // Logged at log level with the message's own detail -- the payment's primary key and
+                    // which statement of the batch answered zero -- and no stack trace, because an expected
+                    // outcome has nothing to diagnose. This handler had no such exemption at all; Square's
+                    // has one, and its comment records what the missing one cost there.
+                    Console.log(logPrefix + "⚠️ " + message);
+                    ctx.response().setStatusCode(HttpResponseStatus.OK_200).end();
+                } else {
+                    Console.error(logPrefix + "An error occurred while processing the PayPal webhook", ex);
+                    ctx.response().setStatusCode(HttpResponseStatus.INTERNAL_SERVER_ERROR_500).end();
+                }
             });
     }
 

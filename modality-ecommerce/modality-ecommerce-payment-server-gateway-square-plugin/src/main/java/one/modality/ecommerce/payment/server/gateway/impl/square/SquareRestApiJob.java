@@ -115,13 +115,31 @@ public final class SquareRestApiJob implements ApplicationJob {
                 loadAndUpdatePaymentStatus("transactionRef", transactionRef, live, payload, textPayload, logPrefix)
                     .onSuccess(v -> ctx.response().setStatusCode(HttpResponseStatus.OK_200).end())
                     .onFailure(ex -> {
-                        if (ex.getMessage().contains("No referenceId was found")) {
+                        // Null-safe because a Throwable may carry no message at all, and the old
+                        // ex.getMessage().contains(...) would then throw INSIDE the failure handler --
+                        // leaving the webhook with no response at all, so Square waits for its timeout and
+                        // redelivers. Same classification, one less way to hang.
+                        String message = ex.getMessage() == null ? "" : ex.getMessage();
+                        if (message.contains("No referenceId was found")) {
                             // NOT an error, and the code beside it already says so: this branch answers 200 and
                             // moves on, while the real failure below answers 500. Logged at ERROR it was 363 lines
                             // a day and, with the SockJS close noise, 92% of the whole error channel — which is why
                             // 180 genuine authorization failures sat unread behind it. No stack trace either: an
                             // expected outcome has nothing to diagnose.
                             Console.log(logPrefix + "Payment is from another POS (Café or Shop), no referenceId 🤷️");
+                            ctx.response().setStatusCode(HttpResponseStatus.OK_200).end();
+                        } else if (message.contains(PaymentService.PAYMENT_ROW_NOT_UPDATED)) {
+                            // PERMANENT, so 200 rather than 500. A 500 asks Square to redeliver, and this
+                            // condition does not heal: the row will still be missing on the fifth delivery
+                            // and the fiftieth, so a 500 buys a retry loop and an error channel full of the
+                            // same line. Logged at log level with the message's own detail -- the payment's
+                            // primary key and which statement of the batch answered zero -- and no stack
+                            // trace, because an expected outcome has nothing to diagnose.
+                            //
+                            // Unreachable until the 2026-12-09 VertxSqlUtil fix made a submit report its
+                            // real row count, so there is no history to say how often it fires. If it turns
+                            // out to be frequent, the thing to question is the guard, not this arm.
+                            Console.log(logPrefix + "⚠️ " + message);
                             ctx.response().setStatusCode(HttpResponseStatus.OK_200).end();
                         } else {
                             Console.error(logPrefix + "An error occurred while processing the Square webhook", ex);
