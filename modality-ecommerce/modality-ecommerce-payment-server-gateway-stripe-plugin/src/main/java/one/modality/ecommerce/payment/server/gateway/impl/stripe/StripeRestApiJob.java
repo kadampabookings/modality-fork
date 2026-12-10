@@ -279,10 +279,16 @@ public final class StripeRestApiJob implements ApplicationJob {
     }
 
     private static Future<AccountParameters> loadAccountParameters(MoneyTransfer payment, boolean live, String logPrefix) {
-        // The account is reached via Payment -> MoneyAccount -> GatewayAccount; we just need the
-        // two specific GatewayParameter values for the Stripe account that owns this payment.
+        // The account is the payment's toMoneyAccount -- the money ACCOUNT the payment lands in,
+        // which is what GatewayParameter.account points at. This is the form ServerPaymentServiceProvider
+        // and PayPalRestApiJob both use; the earlier `moneyAccount.account` named a field MoneyTransfer
+        // does not have (it has fromMoneyAccount / toMoneyAccount), so this query could not compile and
+        // every real delivery would have failed here. Nothing noticed because no Stripe webhook had ever
+        // been delivered to KBS3 -- the configured endpoint still pointed at a KBS2 path.
+        // Note there is no company-level fallback here (`or account==null and company.name='Stripe'`):
+        // the parameters this reads are per money account, so a row with a null account_id is not found.
         return payment.getStore().<GatewayParameter>executeQuery(
-            "select name,value from GatewayParameter p where account.gatewayCompany.name='Stripe' and name in ('api_secret_key','webhook_secret') and ($1 ? live : test) and account = (select moneyAccount.account from MoneyTransfer where id = $2) order by name",
+            "select name,value from GatewayParameter p where account.gatewayCompany.name='Stripe' and name in ('api_secret_key','webhook_secret') and ($1 ? live : test) and account = (select toMoneyAccount from MoneyTransfer where id = $2) order by name",
             live, payment.getPrimaryKey())
             .map(params -> {
                 String apiSecretKey = null;
