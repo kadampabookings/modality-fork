@@ -424,7 +424,7 @@ v0012_kbs2_link_backup	*	yes	REVIEW	REVIEW	truncated	operational backup, raw pre
 v0013_kbs2_link_backup	*	yes	REVIEW	REVIEW	truncated	operational backup, raw pre-migration PII
 filter	*	no	no	no	not-pii	saved back-office filters (DSQL fragments; review if operators embed names)
 issue	*	no	no	no	not-pii	support issue presets
-item	*	no	no	no	not-pii	catalogue, incl. lay_allowed and ordained_allowed (V0162: booleans about the item, who it is open to)
+item	*	no	no	no	not-pii	catalogue, incl. lay_allowed and ordained_allowed (V0162: booleans about the item, who it is open to) and display_only (V0195: boolean, shown on the program and never booked)
 item_family	*	no	no	no	not-pii	catalogue
 item_family_policy	*	no	no	no	not-pii	catalogue
 item_policy	*	no	no	no	not-pii	catalogue

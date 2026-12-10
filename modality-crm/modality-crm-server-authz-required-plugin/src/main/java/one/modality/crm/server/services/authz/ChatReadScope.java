@@ -125,14 +125,20 @@ final class ChatReadScope implements ClientReadScope.Provider, ClientScopeToken.
      * collapse to primary-key lookups rather than materialising. The three roots that take a client-chosen
      * conversation id are therefore one flip.
      *
-     * <p>{@code ConversationParticipant} and {@code ChatPresence} stay out of it, not because they are safe
-     * by nature but because nobody has asked the question of them yet: the first is read only as the
-     * caller's own row today, which is what makes {@code person=CALLER_PERSON} sufficient, and the second is
-     * about agents' presence rather than a conversation. Both would need revisiting the moment anything
-     * wants a membership list.
+     * <p><b>{@code ConversationParticipant} and {@code ChatPresence} joined them on 2026-12-10</b>, after
+     * the first measurement by an ordinary member (no super-admin, no back office, no role) found both
+     * readable in full: 479 of 479 participant rows (183 persons) and 1,336 of 1,336 presence rows (1,227
+     * persons), in conversations the member takes no part in. Who has taken part in a support chat, and
+     * when someone was last seen in it, is personal even without a message body. They had been left out
+     * "because nobody had asked the question of them yet", and the rules they carried had never been
+     * checked against their readers: the member presence rule ({@code agent}) hid the member's own
+     * heartbeat row, which {@code use-presence-heartbeat.ts} looks up before updating it, and the
+     * back-office participant rule ({@code person=CALLER_PERSON}) hid the member's read cursor, which the
+     * back office reads in {@code use-viewer-read-cursor.ts}. Both rules were corrected in the same change
+     * (see {@link #conditionDql}). Every client reader was listed against them first; none is server-side.
      */
     private static final Set<String> ENFORCED_ROOTS =
-        Set.of("Conversation", "ChatMessage", "ChatMessageReaction");
+        Set.of("Conversation", "ChatMessage", "ChatMessageReaction", "ConversationParticipant", "ChatPresence");
 
     /**
      * Whether this root's condition is applied rather than merely reported.
@@ -740,13 +746,17 @@ final class ChatReadScope implements ClientReadScope.Provider, ClientScopeToken.
                 // seeing who reacted is the point — so the boundary is the conversation, not the reactor.
                 return "message in (select id from ChatMessage where conversation in " + conversations + ")";
             case "ConversationParticipant":
-                // Both apps read only their OWN row (where conversation=$1 and person=$2), so this is the
-                // same rule either way. It would need revisiting the moment anything wants a membership list.
-                return "person=CALLER_PERSON";
+                // A member reads only their OWN row (use-support-conversation: conversation=$1 and person=$2).
+                // The back office reads the MEMBER's row too -- the read cursor that says how far the member
+                // has read (use-viewer-read-cursor) -- so its boundary is the conversation, like ChatMessage.
+                // A participant list is who took part in a support chat: personal, even without the messages.
+                return backoffice ? "conversation in " + conversations : "person=CALLER_PERSON";
             case "ChatPresence":
-                // The front office reads agents' presence to show who is online, and nothing else needs a
-                // viewer's last-seen: a per-person last-seen readable by any member is a tracker.
-                return backoffice ? GRANTED_EVENTS : "agent";
+                // The front office reads agents' presence to show who is online (use-team-presence: agent),
+                // and its own heartbeat row, which use-presence-heartbeat looks up before updating it
+                // (person=$1 and !agent) -- without the second arm every heartbeat would insert a new row.
+                // Never another viewer's last-seen: a per-person last-seen readable by any member is a tracker.
+                return backoffice ? GRANTED_EVENTS : "agent or person=CALLER_PERSON";
             case "Document":
                 // Delegated like Person, and for the same reason: one registered provider, several owners
                 // of rules. Named explicitly rather than chained into the default so that two delegates

@@ -101,10 +101,10 @@ Cart	reviewed	token	Governed by CartReadScope: a member reads the carts of their
 Channel	server	-	
 ChatMessage	reviewed	-	Governed by its own read rule. In FrontOfficeTablesWritePolicy.FRONT_OFFICE_ENTITIES.
 ChatMessageReaction	reviewed	-	Governed by its own read rule. In FrontOfficeTablesWritePolicy.FRONT_OFFICE_ENTITIES.
-ChatPresence	reviewed	-	Governed by its own read rule. In FrontOfficeTablesWritePolicy.FRONT_OFFICE_ENTITIES.
+ChatPresence	reviewed	-	Governed by its own read rule (ChatReadScope, enforced 2026-12-10; until then readable in full by any member): a member reads agents' rows and their own heartbeat, a back office its granted events. In FrontOfficeTablesWritePolicy.FRONT_OFFICE_ENTITIES.
 Continent	public	-	
 Conversation	reviewed	-	Governed by its own read rule. In FrontOfficeTablesWritePolicy.FRONT_OFFICE_ENTITIES.
-ConversationParticipant	reviewed	-	Governed by its own read rule. In FrontOfficeTablesWritePolicy.FRONT_OFFICE_ENTITIES.
+ConversationParticipant	reviewed	-	Governed by its own read rule (ChatReadScope, enforced 2026-12-10; until then readable in full by any member): a member reads their own row, a back office the conversations of its granted events. In FrontOfficeTablesWritePolicy.FRONT_OFFICE_ENTITIES.
 Country	public	-	
 Currency	public	-	
 DayTemplate	bo	-	

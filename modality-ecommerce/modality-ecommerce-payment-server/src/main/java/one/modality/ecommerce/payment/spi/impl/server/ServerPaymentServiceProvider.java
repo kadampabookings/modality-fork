@@ -681,7 +681,31 @@ public final class ServerPaymentServiceProvider implements PaymentServiceProvide
                                 .compose(result -> { // Checking that something happened in the database
                                     int rowCount = result.getRowCount();
                                     if (rowCount == 0)
-                                        return Future.failedFuture("Unknown payment");
+                                        // Everything a reader needs on the ONE occasion this fires, and
+                                        // nothing more: the payment's primary key, never the amount, the
+                                        // person or the gateway payload. This text reaches the server log
+                                        // on a webhook path, and a log nobody erases is the wrong place to
+                                        // widen.
+                                        //
+                                        // It names the batch position on purpose. getRowCount() is
+                                        // SubmitChangesResult's, which reads batch.getArray()[0] -- the
+                                        // FIRST statement of the submit batch, not necessarily the
+                                        // money_transfer update, since the payment histories are submitted
+                                        // in the same batch. A reader who assumes otherwise goes looking
+                                        // for a deleted payment row that is sitting there.
+                                        //
+                                        // Until the 2026-12-09 VertxSqlUtil fix this branch was
+                                        // unreachable: the row count was the length of the RowSet chain,
+                                        // so it was never 0. Nobody knows yet how often the condition
+                                        // happens, which is the argument for saying this much.
+                                        return Future.failedFuture(PaymentService.PAYMENT_ROW_NOT_UPDATED
+                                            + " for payment " + argument.paymentPrimaryKey()
+                                            + ": the first of " + Arrays.length(result.batch().getArray())
+                                            + " statement(s) in the submit batch changed no rows."
+                                            + " That statement is the batch's first, which is not"
+                                            + " necessarily the money_transfer update -- check which"
+                                            + " statement leads the batch before concluding the payment"
+                                            + " row is gone.");
                                     // Completing the histories recording (changes column with resolved primary keys)
                                     return HistoryRecorder.completeDocumentHistoriesAfterSubmit(histories, new UpdateMoneyTransferEvent(moneyTransfer))
                                         .map(ignoredVoid -> moneyTransfer);

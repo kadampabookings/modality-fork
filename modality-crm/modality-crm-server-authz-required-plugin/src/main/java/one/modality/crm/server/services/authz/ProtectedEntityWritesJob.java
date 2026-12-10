@@ -484,6 +484,8 @@ public final class ProtectedEntityWritesJob implements ApplicationJob {
         //   Enforcing from the start (2026-12-07). See SupportReportWritePolicy.
         // - and error reports: added, never changed, naming the caller's own person or nobody. Enforcing from the start
         //   (2026-12-07). See ErrorWritePolicy.
+        // - and two records no client rewrites, the back office included: a booking's history is only added to, and a
+        //   sign-in account is never deleted. Enforcing from the start (2026-12-10). See RecordKeepingWritePolicy.
         //
         // THREE RULES USED TO STAND HERE AND NO LONGER DO: an owner's email is their login, an email on
         // somebody else's account's person, and moving a person into another account. All three asked
@@ -512,7 +514,7 @@ public final class ProtectedEntityWritesJob implements ApplicationJob {
             new GrantTableWritePolicy(), new UnscopedWritePolicy(), new MailWritePolicy(), new BackofficeOnlyWritePolicy(),
             new ChatWritePolicy(), new MediaConsumptionWritePolicy(), new FrontOfficeTablesWritePolicy(),
             new LabelWritePolicy(), new VolunteerWritePolicy(), new PushSubscriptionWritePolicy(),
-            new SupportReportWritePolicy(), new ErrorWritePolicy()));
+            new SupportReportWritePolicy(), new ErrorWritePolicy(), new RecordKeepingWritePolicy()));
         Console.log("🛡 Write authorization active on " + REQUIRED_OPERATIONS.size() + " entities and "
                     + REQUIRED_OPERATIONS_BY_FIELD.size() + " fields"
                     + (ENFORCED_ENTITIES.isEmpty() ? " — observing only, nothing is refused yet"
@@ -541,7 +543,9 @@ public final class ProtectedEntityWritesJob implements ApplicationJob {
                     + "; support reports by their own person only — "
                     + (SupportReportWritePolicy.ENFORCING ? "ENFORCING" : "observing only")
                     + "; error reports only added, as their own person — "
-                    + (ErrorWritePolicy.ENFORCING ? "ENFORCING" : "observing only"));
+                    + (ErrorWritePolicy.ENFORCING ? "ENFORCING" : "observing only")
+                    + "; history only added to, accounts never deleted — "
+                    + (RecordKeepingWritePolicy.ENFORCING ? "ENFORCING" : "observing only"));
         // The read side says its own state for the same reason the three lines above say theirs, and it
         // did not on the day it started refusing: the only way to tell whether production was running the
         // enforcing build was to notice that the SAME jar had added MoneyAccount to the first line. That

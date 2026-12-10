@@ -29,6 +29,8 @@ import one.modality.ecommerce.payment.PaymentService;
 import one.modality.ecommerce.payment.PaymentStatus;
 import one.modality.ecommerce.payment.UpdatePaymentStatusArgument;
 import one.modality.ecommerce.payment.server.gateway.impl.util.RestApiOneTimeHtmlResponsesCache;
+import one.modality.ecommerce.payment.server.gateway.impl.util.WebhookRequestOrigin;
+import one.modality.ecommerce.payment.server.gateway.impl.util.WebhookVerificationOutcome;
 
 /**
  * @author Bruno Salmon
@@ -79,6 +81,11 @@ public final class SquareRestApiJob implements ApplicationJob {
         router.route(SQUARE_SANDBOX_WEBHOOK_ENDPOINT)
             .handler(BodyHandler.create()) // To ensure that the whole payload is loaded before calling the next handler
             .handler(ctx -> handleWebhook(ctx, false));
+
+        // Loads the webhook signature keys into memory and keeps them fresh. Deliberately a timer and
+        // not a load on the request path: this endpoint is unauthenticated, so anything a request can
+        // trigger, anyone can trigger (see WebhookSecretSnapshot).
+        SquareWebhookVerifier.startPeriodicRefresh();
     }
 
 
@@ -88,9 +95,71 @@ public final class SquareRestApiJob implements ApplicationJob {
     private static final SystemUserId SQUARE_HISTORY_USER_ID = new SystemUserId(SquarePaymentGateway.GATEWAY_NAME);
 
     private void handleWebhook(RoutingContext ctx, boolean live) {
-        JsonObject vertxPayload = ctx.body().asJsonObject();
+        // The signature covers the notification URL plus the body EXACTLY as it arrived, so the body
+        // is read and checked BEFORE anything parses it: asJsonObject().encode() reorders keys and
+        // reformats numbers, and an HMAC taken over that re-encode could never match.
+        String rawBody = ctx.body().asString();
+        WebhookVerificationOutcome outcome;
+        try {
+            outcome = SquareWebhookVerifier.verify(
+                rawBody, ctx.request().getHeader(SquareWebhookVerifier.SIGNATURE_HEADER), live);
+        } catch (RuntimeException e) {
+            // Warn-only must never be the reason an event goes unprocessed. Nothing in the verifier
+            // should throw -- it catches per key attempt -- but the invariant is worth enforcing
+            // structurally rather than by reading the code and concluding it holds.
+            Console.warn("[Square] webhook verify - threw before it could answer: " + e);
+            outcome = WebhookVerificationOutcome.ERROR;
+        }
+        JsonObject vertxPayload;
+        try {
+            vertxPayload = ctx.body().asJsonObject();
+        } catch (RuntimeException e) {
+            vertxPayload = null; // not JSON at all
+        }
+        // Null covers both an unparseable body and an EMPTY one -- asJsonObject() returns null for the
+        // latter rather than throwing, and the encode() below would then NPE. Answered 400 here rather
+        // than left to throw, for two reasons: the router's decode failure handler recognises only
+        // Netty codec failures, so neither a Vert.x DecodeException nor an NPE matches it and both
+        // reach the default handler, logging "Unhandled exception in router" at ERROR -- an
+        // unauthenticated endpoint anyone can use to fill the error channel; and the verification
+        // outcome above would be computed and then thrown away, which is the one thing this stage
+        // exists to record.
+        if (vertxPayload == null) {
+            logVerification(outcome, null, ctx, live);
+            ctx.response().setStatusCode(HttpResponseStatus.BAD_REQUEST_400).end();
+            return;
+        }
         String textPayload = vertxPayload.encode();
-        handleWebhook(textPayload, AST.createObject(vertxPayload), ctx, live);
+        ReadOnlyAstObject payload = AST.createObject(vertxPayload);
+        logVerification(outcome, payload, ctx, live);
+        // WARN-ONLY. The outcome is recorded and the event is processed whatever it says. Enforcement
+        // is a later stage, decided per money account after the payment has been resolved, and it must
+        // never arrive here by accident: see docs/security/payment-webhook-authentication.md.
+        handleWebhook(textPayload, payload, ctx, live);
+    }
+
+    /**
+     * One line per delivery, carrying what is known at verification time. Deliberately not the
+     * payment or the account: neither is known yet, and nothing in a Square payload resolves to one
+     * (merchant_id is recorded for 2 of 40 accounts, location_id has 3 distinct values across all
+     * 40). The payment is logged by the processing path below, under the same event id.
+     *
+     * <p>What makes the line useful is the pair (result, source): a wrong key fails for every
+     * delivery of a mode from a sharp start, all of them from the provider's own addresses, while a
+     * forgery is a handful against a background of VERIFIED and comes from somewhere else.
+     */
+    private static void logVerification(WebhookVerificationOutcome outcome, ReadOnlyAstObject payload, RoutingContext ctx, boolean live) {
+        String line = "[Square] " + (live ? "Live" : "Sandbox") + " webhook verify - result=" + outcome
+            + " event=" + (payload == null ? "unparsed" : AST.lookupString(payload, "event_id"))
+            + " type=" + (payload == null ? "unparsed" : AST.lookupString(payload, "type"))
+            + " source=" + WebhookRequestOrigin.of(
+                ctx.request().headers().getAll("X-Forwarded-For"),
+                ctx.request().remoteAddress() == null ? null : ctx.request().remoteAddress().hostAddress())
+            + " config=" + SquareWebhookVerifier.configurationDescription(live);
+        if (outcome.isVerified())
+            Console.log(line);
+        else
+            Console.warn(line);
     }
 
     private void handleWebhook(String textPayload, boolean live) { // Can be use for testing
@@ -115,13 +184,31 @@ public final class SquareRestApiJob implements ApplicationJob {
                 loadAndUpdatePaymentStatus("transactionRef", transactionRef, live, payload, textPayload, logPrefix)
                     .onSuccess(v -> ctx.response().setStatusCode(HttpResponseStatus.OK_200).end())
                     .onFailure(ex -> {
-                        if (ex.getMessage().contains("No referenceId was found")) {
+                        // Null-safe because a Throwable may carry no message at all, and the old
+                        // ex.getMessage().contains(...) would then throw INSIDE the failure handler --
+                        // leaving the webhook with no response at all, so Square waits for its timeout and
+                        // redelivers. Same classification, one less way to hang.
+                        String message = ex.getMessage() == null ? "" : ex.getMessage();
+                        if (message.contains("No referenceId was found")) {
                             // NOT an error, and the code beside it already says so: this branch answers 200 and
                             // moves on, while the real failure below answers 500. Logged at ERROR it was 363 lines
                             // a day and, with the SockJS close noise, 92% of the whole error channel — which is why
                             // 180 genuine authorization failures sat unread behind it. No stack trace either: an
                             // expected outcome has nothing to diagnose.
                             Console.log(logPrefix + "Payment is from another POS (Café or Shop), no referenceId 🤷️");
+                            ctx.response().setStatusCode(HttpResponseStatus.OK_200).end();
+                        } else if (message.contains(PaymentService.PAYMENT_ROW_NOT_UPDATED)) {
+                            // PERMANENT, so 200 rather than 500. A 500 asks Square to redeliver, and this
+                            // condition does not heal: the row will still be missing on the fifth delivery
+                            // and the fiftieth, so a 500 buys a retry loop and an error channel full of the
+                            // same line. Logged at log level with the message's own detail -- the payment's
+                            // primary key and which statement of the batch answered zero -- and no stack
+                            // trace, because an expected outcome has nothing to diagnose.
+                            //
+                            // Unreachable until the 2026-12-09 VertxSqlUtil fix made a submit report its
+                            // real row count, so there is no history to say how often it fires. If it turns
+                            // out to be frequent, the thing to question is the guard, not this arm.
+                            Console.log(logPrefix + "⚠️ " + message);
                             ctx.response().setStatusCode(HttpResponseStatus.OK_200).end();
                         } else {
                             Console.error(logPrefix + "An error occurred while processing the Square webhook", ex);

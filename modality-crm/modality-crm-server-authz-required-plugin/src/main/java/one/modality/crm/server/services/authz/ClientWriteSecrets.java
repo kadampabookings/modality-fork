@@ -213,6 +213,15 @@ final class ClientWriteSecrets {
         // organisation and SMTP account decide whose mail it carries.
         denyTable("letter_type");
         denyTable("mail_account");
+        // And the SMTP account a mail account sends through (found 2026-12-10 by the CLI's write sweep, which UPDATEd and
+        // DELETEd a row as an ordinary back-office caller on staging: mail_account had been closed and its sister left
+        // open). Its host, username and password decide which server carries the organisation's mail — magic links and
+        // password resets included — so rewriting them hands that mail to whoever runs the new server, and deleting the
+        // row stops it silently. Reading the password is already denied (ClientReadSecrets); writing it was not.
+        // Closed outright: no client writes an SMTP account (checked 2026-12-10: kbs3-react has no writer, and its
+        // "kbsSmtpMailAccount" is a mail_account reference; the legacy Java UI only reads it; MailTransmitter reads it
+        // server-side). SMTP accounts are set by hand-run SQL. Any refusal is an attempt.
+        denyTable("smtp_account");
         // What letters are FILLED IN with (security review, 2026-11-25). bracket_pattern.replacement and .condition are
         // SQL: interpret_brackets EXECUTEs `select (<replacement>) from document d where ... and (<condition>)` as the
         // application's database role, for every letter every centre sends, and since the back office's letter preview
