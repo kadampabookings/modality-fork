@@ -31,6 +31,7 @@ import one.modality.ecommerce.payment.UpdatePaymentStatusArgument;
 import one.modality.ecommerce.payment.server.gateway.impl.util.RestApiOneTimeHtmlResponsesCache;
 import one.modality.ecommerce.payment.server.gateway.impl.util.WebhookRequestOrigin;
 import one.modality.ecommerce.payment.server.gateway.impl.util.WebhookVerificationOutcome;
+import one.modality.ecommerce.payment.server.gateway.impl.util.WebhookPayloadLog;
 
 /**
  * @author Bruno Salmon
@@ -168,7 +169,9 @@ public final class SquareRestApiJob implements ApplicationJob {
 
     private void handleWebhook(String textPayload, ReadOnlyAstObject payload, RoutingContext ctx, boolean live) {
         String logPrefix = "[Square] " + (live ? "Live" : "Sandbox") + " webhook - ";
-        Console.log(logPrefix + "Called with payload = " + textPayload);
+        // The body is a card payment record: payer name, email, billing address, card last four.
+        // CloudWatch is reached by no erasure routine, so only its shape is logged. See WebhookPayloadLog.
+        Console.log(logPrefix + "Called with payload: " + WebhookPayloadLog.describe(textPayload));
         String squareEventType = AST.lookupString(payload, "type");
         if (!"payment.updated".equals(squareEventType)) {
             Console.warn(logPrefix + "Received an event type that is not managed by this webhook: " + squareEventType);

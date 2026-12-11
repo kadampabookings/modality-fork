@@ -26,6 +26,7 @@ import one.modality.ecommerce.payment.server.gateway.GatewayCompletePaymentResul
 import one.modality.ecommerce.payment.server.gateway.impl.util.RestApiOneTimeHtmlResponsesCache;
 import one.modality.ecommerce.payment.server.gateway.impl.util.WebhookRequestOrigin;
 import one.modality.ecommerce.payment.server.gateway.impl.util.WebhookVerificationOutcome;
+import one.modality.ecommerce.payment.server.gateway.impl.util.WebhookPayloadLog;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -327,7 +328,9 @@ public final class PayPalRestApiJob implements ApplicationJob {
         String textPayload = vertxPayload != null ? vertxPayload.encode() : ctx.body().asString();
         ReadOnlyAstObject payload = AST.createObject(vertxPayload);
         String logPrefix = "[PayPal] " + (live ? "Live" : "Sandbox") + " webhook - ";
-        Console.log(logPrefix + "Called with payload = " + textPayload);
+        // The body is a card payment record: payer name, email, billing address, card last four.
+        // CloudWatch is reached by no erasure routine, so only its shape is logged. See WebhookPayloadLog.
+        Console.log(logPrefix + "Called with payload: " + WebhookPayloadLog.describe(textPayload));
 
         String eventType = AST.lookupString(payload, "event_type");
         Console.log(logPrefix + "event_type = " + eventType);
