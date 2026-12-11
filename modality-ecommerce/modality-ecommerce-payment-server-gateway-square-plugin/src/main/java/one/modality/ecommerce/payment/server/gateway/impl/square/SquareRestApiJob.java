@@ -266,7 +266,15 @@ public final class SquareRestApiJob implements ApplicationJob {
                                             if (referenceId == null)
                                                 promise.fail("No referenceId was found in the Square API for orderId = " + orderId);
                                             else
-                                                promise.handle(loadAndUpdatePaymentStatus("id", Numbers.toShortestNumber(referenceId), live, payload, textPayload, logPrefix));
+                                                // onComplete(promise), NOT promise.handle(future). handle() takes a
+                                                // COMPLETED AsyncResult and reads it on the spot: on a future that has
+                                                // not completed yet, succeeded() is false and cause() is null, so it
+                                                // runs fail(null) -- which tryFail turns into NoStackTraceThrowable(null),
+                                                // a failure with no message and no stack. loadAndUpdatePaymentStatus
+                                                // always starts with a query, so it is NEVER complete here and this
+                                                // failed 100% of the time, before the work it was waiting on even ran.
+                                                loadAndUpdatePaymentStatus("id", Numbers.toShortestNumber(referenceId), live, payload, textPayload, logPrefix)
+                                                    .onComplete(promise);
                                         }
                                     }).exceptionally(e -> {
                                         promise.tryFail(e);
