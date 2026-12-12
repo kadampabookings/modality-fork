@@ -650,7 +650,6 @@ final class ManageRecurringEventView {
                                 site.setFieldValue("online", false);
                                 site.setFieldValue("forceSoldout", false);
                                 site.setFieldValue("hideDates", true);
-                                site.setFieldValue("asksForPassport", false);
                                 //We had in the database the site now (otherwise too complicated to manage with the actual components)
                                 updateStoreForSite.submitChanges()
                                     .inUiThread()

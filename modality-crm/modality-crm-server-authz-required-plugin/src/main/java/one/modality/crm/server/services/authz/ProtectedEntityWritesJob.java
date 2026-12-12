@@ -143,6 +143,14 @@ public final class ProtectedEntityWritesJob implements ApplicationJob {
         Map.entry("Organization", new String[] { EDIT_ORGANIZATION_DETAILS, EDIT_ORGANIZATION_MEDIA,
                                                  EDIT_ORGANIZATION_RESIDENTS_EVENT }),
         Map.entry("MoneyAccount", new String[] { "ManageMoneyAccounts" }),
+        // Where an organisation's payments land: a flow names the accounts money moves between, by which method, and
+        // whether it carries payments (positive) or refunds (negative). The write sweep (2026-12-12) found every
+        // column writable by any back-office client, while money_account and money_transfer are denied outright.
+        // The React money-flows page only reads; the legacy GWT back office writes. ManageMoneyFlows is not seeded,
+        // like ManageMoneyAccounts: only a super administrator's operation:* holds it until a role is granted it.
+        // NOT RouteToMoneyFlows, the page grant: operation:* does not match a RouteTo code (see above). Decided with
+        // Bruno 2026-12-12: the whole table, enforced from the start.
+        Map.entry("MoneyFlow",    new String[] { "ManageMoneyFlows" }),
         // A booking's own tables (see EDIT_BOOKING_DETAILS). The entity rule is the backstop for a statement
         // whose fields cannot be read; the field rules below and SERVER_BOOKING_WRITE for the rest do the real work.
         Map.entry("Document",     new String[] { EDIT_BOOKING_DETAILS, RUN_EDUCATION_PROGRAM_REGISTRATION,
@@ -317,9 +325,14 @@ public final class ProtectedEntityWritesJob implements ApplicationJob {
      * if that deny is ever narrowed (a screen for money accounts), the writes it lets through meet ManageMoneyAccounts
      * in the account's own organization and event (OWNER_FIELDS), refused, instead of an observe-only rule nobody is
      * watching any more. Narrowing the deny then needs its own census of who holds ManageMoneyAccounts where.
+     *
+     * <p><b>MoneyFlow, 2026-12-12, enforced from the start.</b> Unlike MoneyAccount it is not denied, and the write
+     * sweep found any back-office client could reroute where payments and refunds land. The React page only reads;
+     * the legacy GWT back office is the one writer, so a refusal now is that screen used by someone who is not a
+     * super administrator, or an attempt.
      */
     static final java.util.Set<String> ENFORCED_ENTITIES = java.util.Set.of("FrontendAccount", "Letter", "PassTemplate",
-        "Document", "DocumentLine", "Attendance", "Organization", "MoneyAccount");
+        "Document", "DocumentLine", "Attendance", "Organization", "MoneyAccount", "MoneyFlow");
 
     /** Whether this entity's rule refuses (true) or only observes (false). See {@link #ENFORCED_ENTITIES}. */
     static boolean isEnforced(String entityName) {
@@ -486,6 +499,8 @@ public final class ProtectedEntityWritesJob implements ApplicationJob {
         //   (2026-12-07). See ErrorWritePolicy.
         // - and two records no client rewrites, the back office included: a booking's history is only added to, and a
         //   sign-in account is never deleted. Enforcing from the start (2026-12-10). See RecordKeepingWritePolicy.
+        // - and a sign-in account's fields: a client writes only backoffice and lang, every other field, present or
+        //   future, refused. Enforcing from the start (2026-12-12). See AccountFieldsWritePolicy.
         //
         // THREE RULES USED TO STAND HERE AND NO LONGER DO: an owner's email is their login, an email on
         // somebody else's account's person, and moving a person into another account. All three asked
@@ -514,7 +529,8 @@ public final class ProtectedEntityWritesJob implements ApplicationJob {
             new GrantTableWritePolicy(), new UnscopedWritePolicy(), new MailWritePolicy(), new BackofficeOnlyWritePolicy(),
             new ChatWritePolicy(), new MediaConsumptionWritePolicy(), new FrontOfficeTablesWritePolicy(),
             new LabelWritePolicy(), new VolunteerWritePolicy(), new PushSubscriptionWritePolicy(),
-            new SupportReportWritePolicy(), new ErrorWritePolicy(), new RecordKeepingWritePolicy()));
+            new SupportReportWritePolicy(), new ErrorWritePolicy(), new RecordKeepingWritePolicy(),
+            new AccountFieldsWritePolicy()));
         Console.log("🛡 Write authorization active on " + REQUIRED_OPERATIONS.size() + " entities and "
                     + REQUIRED_OPERATIONS_BY_FIELD.size() + " fields"
                     + (ENFORCED_ENTITIES.isEmpty() ? " — observing only, nothing is refused yet"
@@ -545,7 +561,9 @@ public final class ProtectedEntityWritesJob implements ApplicationJob {
                     + "; error reports only added, as their own person — "
                     + (ErrorWritePolicy.ENFORCING ? "ENFORCING" : "observing only")
                     + "; history only added to, accounts never deleted — "
-                    + (RecordKeepingWritePolicy.ENFORCING ? "ENFORCING" : "observing only"));
+                    + (RecordKeepingWritePolicy.ENFORCING ? "ENFORCING" : "observing only")
+                    + "; accounts: only back-office access and language written — "
+                    + (AccountFieldsWritePolicy.ENFORCING ? "ENFORCING" : "observing only"));
         // The read side says its own state for the same reason the three lines above say theirs, and it
         // did not on the day it started refusing: the only way to tell whether production was running the
         // enforcing build was to notice that the SAME jar had added MoneyAccount to the first line. That
@@ -930,6 +948,8 @@ public final class ProtectedEntityWritesJob implements ApplicationJob {
         // entity is placed correctly if that deny is ever narrowed — and enforced since 2026-10-30, so a write
         // placed here is refused, not only logged.
         "MoneyAccount", new String[] { "organization", "event" },
+        // A money flow belongs to one organization (money_flow.organization_id NOT NULL), 2026-12-12.
+        "MoneyFlow", new String[] { "organization" },
         // A booking: document.organization is NOT NULL, and event names the event it books (2026-10-19).
         "Document", new String[] { "organization", "event" },
         // An access row names the organization (and event) it grants in (V0167, see above)

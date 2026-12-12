@@ -92,6 +92,14 @@ public class ProtectedEntityWritesCheck {
         for (String f : new String[] { "name", "type", "onHold", "kbs3", "pushContext", "somethingAddedLater" })
             check("'" + f + "' is a property", !ProtectedEntityWritesJob.isLetterContentField(f));
 
+        System.out.println("MoneyFlow — where payments and refunds land (2026-12-12):");
+        for (String field : new String[] { "negativeAmounts", "positiveAmounts", "fromMoneyAccount", "toMoneyAccount", "method" })
+            check("writing " + field + " requires ManageMoneyFlows alone", requiresAlone(groupsFor("MoneyFlow", field), "ManageMoneyFlows"));
+        check("a delete (no fields) is covered too", requiresAlone(groupsFor("MoneyFlow"), "ManageMoneyFlows"));
+        check("not the page grant, which operation:* never matches",
+            groupsFor("MoneyFlow", "negativeAmounts").stream().noneMatch(g -> Arrays.asList(g).contains("RouteToMoneyFlows")));
+        check("and it refuses, not only observes", ProtectedEntityWritesJob.isEnforced("MoneyFlow"));
+
         System.out.println("FrontendAccount — one privileged field on an ordinary row:");
         check("setting backoffice requires ManageBackofficeAccess",
             requiresAlone(groupsFor("FrontendAccount", "backoffice"), "ManageBackofficeAccess"));
