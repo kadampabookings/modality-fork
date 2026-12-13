@@ -32,7 +32,7 @@ final class AddNewPaymentExecutor {
         int amount = document.getPriceNet() - document.getPriceDeposit();
         PaymentService.initiatePayment(new InitiatePaymentArgument(amount, new PaymentAllocation[]{ new PaymentAllocation(document.getPrimaryKey(), amount)}, PaymentMethod.CARD, PaymentFormType.EMBEDDED,
 
-        false, false, null, null))
+        false, false, null, null, null))
             .inUiThread()
             .onFailure(e -> borderPane.setCenter(new Label(e.getMessage())))
             .onSuccess(r -> {

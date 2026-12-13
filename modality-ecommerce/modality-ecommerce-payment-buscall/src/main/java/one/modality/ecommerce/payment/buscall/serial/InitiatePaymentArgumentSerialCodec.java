@@ -24,6 +24,7 @@ public final class InitiatePaymentArgumentSerialCodec extends SerialCodecBase<In
     private static final String IS_ORIGIN_ON_HTTPS_KEY = "https";
     private static final String RETURN_URL_KEY = "returnUrl";
     private static final String CANCEL_URL_KEY = "cancelUrl";
+    private static final String CART_UUID_KEY = "cartUuid";
 
     public InitiatePaymentArgumentSerialCodec() {
         super(InitiatePaymentArgument.class, CODEC_ID);
@@ -42,6 +43,7 @@ public final class InitiatePaymentArgumentSerialCodec extends SerialCodecBase<In
         encodeBoolean(    serial, IS_ORIGIN_ON_HTTPS_KEY,    arg.isOriginOnHttps());
         encodeString(     serial, RETURN_URL_KEY,            arg.returnUrl());
         encodeString(     serial, CANCEL_URL_KEY,            arg.cancelUrl());
+        encodeString(     serial, CART_UUID_KEY,             arg.cartUuid());
     }
 
     @Override
@@ -60,7 +62,8 @@ public final class InitiatePaymentArgumentSerialCodec extends SerialCodecBase<In
             decodeBoolean(serial, FAVOR_SEAMLESS_KEY),
             decodeBoolean(serial, IS_ORIGIN_ON_HTTPS_KEY),
             decodeString( serial, RETURN_URL_KEY),
-            decodeString( serial, CANCEL_URL_KEY)
+            decodeString( serial, CANCEL_URL_KEY),
+            decodeString( serial, CART_UUID_KEY) // absent from a client that predates it: null
         );
     }
 }
