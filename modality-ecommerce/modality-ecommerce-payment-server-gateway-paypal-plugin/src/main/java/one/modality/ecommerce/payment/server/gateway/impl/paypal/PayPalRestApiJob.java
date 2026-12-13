@@ -171,6 +171,13 @@ public final class PayPalRestApiJob implements ApplicationJob {
                 boolean successful = captureResult.paymentStatus().isSuccessful();
                 Console.log(logPrefix + "Capture result: status=" + captureResult.paymentStatus()
                     + ", transactionRef=" + captureResult.gatewayTransactionRef());
+                // The order says which payment it was created for. Until this check nobody read it
+                // back, so the payment credited was whichever one the URL named.
+                String mismatch = orderPaymentMismatch(captureResult.gatewayResponse(), moneyTransferId, logPrefix);
+                if (mismatch != null) {
+                    Console.log("\uD83D\uDEE1 REFUSED a payment capture: " + mismatch);
+                    return Future.failedFuture("[PaymentOrderMismatchError] " + mismatch);
+                }
                 return PAYPAL_HISTORY_USER_ID.callAndReturn(() ->
                     PaymentService.updatePaymentStatus(
                         UpdatePaymentStatusArgument.createCapturedStatusArgument(
@@ -463,6 +470,77 @@ public final class PayPalRestApiJob implements ApplicationJob {
                 .onSuccess(v -> Console.log(logPrefix + "✅  Updated status=" + gatewayStatus + " for payment " + paymentPk))
                 .onFailure(e -> Console.error(logPrefix + "⛔️  Failed to update status=" + gatewayStatus + " for payment " + paymentPk, e))
         );
+    }
+
+    /**
+     * Whether to refuse a capture whose response carries NO {@code reference_id} at all, as opposed
+     * to one carrying a different payment's.
+     *
+     * <p>A mismatch is refused from the start: it is not ambiguous. A missing reference is not the
+     * same thing — it would mean PayPal did not echo back what we sent, which should never happen
+     * and which no log has ever shown, but if it did happen this flag is the difference between a
+     * warning and a payer who cannot complete a payment they have already been charged for. It
+     * stays false for one release while the logs are watched, then flips. Same staging as the
+     * webhook signature work and as {@code PAYMENT_TOKEN_ENFORCING}.
+     */
+    private static final boolean REFUSE_CAPTURE_WITHOUT_REFERENCE = false;
+
+    /**
+     * The reason this capture must not be written to this payment, or null when it may be.
+     *
+     * <p>This is the PayPal counterpart of Stripe's {@code proveIntentBelongsToPayment}. The return
+     * URL is a public, unauthenticated endpoint carrying a sequential money_transfer id in its path,
+     * and the PayPal order id in its query string: two attacker-choosable halves. What binds them is
+     * that every order KBS3 creates carries the money_transfer key as
+     * {@code purchase_units[0].reference_id} -- set at {@code PayPalPaymentGateway}'s order-creation
+     * body, and set there since the gateway's first commit (a29577c83, 2026-04-19). PayPal echoes it
+     * in the capture response, which is why this can be checked without a second API call.
+     *
+     * <p>Before this check the capture response was passed straight to
+     * {@code createCapturedStatusArgument} and persisted to {@code money_transfer.gatewayResponse},
+     * so on a mismatch the evidence was written to the database and never read.
+     *
+     * <p>Every order that can be in flight across the deploy of this check already carries a
+     * reference, so a payment started under the old code and returning under the new one compares
+     * equal and proceeds. That is why this can ship without a migration window.
+     *
+     * @param captureResponse the raw capture response body, as PayPal returned it
+     * @param moneyTransferId the payment named in the return URL's path
+     */
+    private static String orderPaymentMismatch(String captureResponse, String moneyTransferId, String logPrefix) {
+        String referenceId = captureResponse == null ? null : extractReferenceIdFromOrderEvent(captureResponse);
+        if (referenceId == null) {
+            String reason = "the PayPal capture response for payment " + moneyTransferId
+                + " carries no purchase_units[0].reference_id, so the order cannot be tied to the payment";
+            if (REFUSE_CAPTURE_WITHOUT_REFERENCE)
+                return reason;
+            Console.warn(logPrefix + "\u26A0\uFE0F  WOULD REFUSE a payment capture: " + reason
+                + " \u2014 proceeding, because REFUSE_CAPTURE_WITHOUT_REFERENCE is false");
+            return null;
+        }
+        if (samePaymentKey(referenceId, moneyTransferId))
+            return null;
+        // Ids only. This line reaches the server log, which no erasure routine rewrites, so it never
+        // widens to the amount, the payer or the gateway payload.
+        return "the PayPal order was created for payment " + referenceId
+             + ", but the return URL names payment " + moneyTransferId;
+    }
+
+    /**
+     * Whether two spellings name the same money_transfer. Compared as text first, then as numbers,
+     * so that a difference of spelling alone -- a leading zero, a trailing {@code .0} from some
+     * future formatting change -- cannot refuse a payer whose money has already left their account.
+     * Only a genuinely different key gets refused.
+     */
+    private static boolean samePaymentKey(String a, String b) {
+        if (a == null || b == null)
+            return false;
+        a = a.trim();
+        b = b.trim();
+        if (a.equals(b))
+            return true;
+        Object na = Numbers.toShortestNumber(a), nb = Numbers.toShortestNumber(b);
+        return na != null && nb != null && na.toString().equals(nb.toString());
     }
 
     /**
