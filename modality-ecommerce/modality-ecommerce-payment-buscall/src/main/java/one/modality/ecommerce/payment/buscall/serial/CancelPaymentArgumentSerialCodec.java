@@ -18,6 +18,7 @@ public final class CancelPaymentArgumentSerialCodec extends SerialCodecBase<Canc
     private static final String EXPLICIT_USER_CANCELLATION_KEY = "explicit";
     private static final String PAYMENT_FORM_TYPE_KEY          = "formType";
     private static final String PAYMENT_METHOD_KEY             = "method";
+    private static final String PAYMENT_TOKEN_KEY              = "token";
 
     public CancelPaymentArgumentSerialCodec() {
         super(CancelPaymentArgument.class, CODEC_ID);
@@ -29,6 +30,7 @@ public final class CancelPaymentArgumentSerialCodec extends SerialCodecBase<Canc
         encodeBoolean(serial, EXPLICIT_USER_CANCELLATION_KEY, arg.isExplicitUserCancellation());
         encodeString( serial, PAYMENT_FORM_TYPE_KEY,          arg.formType() == null ? null : arg.formType().name());
         encodeString( serial, PAYMENT_METHOD_KEY,             arg.paymentMethod() == null ? null : arg.paymentMethod().name());
+        encodeString( serial, PAYMENT_TOKEN_KEY,              arg.paymentToken());
     }
 
     @Override
@@ -39,7 +41,8 @@ public final class CancelPaymentArgumentSerialCodec extends SerialCodecBase<Canc
                 decodeObject( serial, PAYMENT_PRIMARY_KEY_KEY),
                 decodeBoolean(serial, EXPLICIT_USER_CANCELLATION_KEY),
                 formTypeName == null ? null : PaymentFormType.valueOf(formTypeName),
-                methodName   == null ? null : PaymentMethod.valueOf(methodName)
+                methodName   == null ? null : PaymentMethod.valueOf(methodName),
+                decodeString( serial, PAYMENT_TOKEN_KEY) // absent from a client that predates it: null
         );
     }
 }

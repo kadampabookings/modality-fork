@@ -8,7 +8,11 @@ import dev.webfx.platform.util.Booleans;
 import dev.webfx.platform.util.Numbers;
 import dev.webfx.platform.util.Strings;
 import dev.webfx.platform.util.collection.Collections;
+import dev.webfx.stack.db.query.ClientQueryGuard;
+import dev.webfx.stack.db.query.ClientScopeToken;
+import dev.webfx.stack.db.query.QueryArgument;
 import dev.webfx.stack.db.query.QueryResult;
+import dev.webfx.stack.db.query.ServerCallerParameters;
 import dev.webfx.stack.db.query.QueryService;
 import dev.webfx.stack.orm.datasourcemodel.service.DataSourceModelService;
 import dev.webfx.stack.orm.entity.*;
@@ -175,6 +179,18 @@ public final class ServerPaymentServiceProvider implements PaymentServiceProvide
         Future<InitiatePaymentResult> refusal = refuseIfReadOnlySession("initiate a payment");
         if (refusal != null)
             return refusal;
+        // Asked here, synchronously, while the caller is still on the thread (see checkCallerMayPayBookings).
+        Future<Void> mayPay = checkCallerMayPayBookings(argument.paymentAllocations());
+        if (PAYMENT_START_SCOPE_ENFORCING) {
+            Object callerUserId = ThreadLocalStateHolder.getUserId();
+            return mayPay.compose(v -> ThreadLocalStateHolder.runWithState(
+                StateAccessor.setUserId(StateAccessor.createEmptyState(), callerUserId),
+                () -> initiateAllowedPayment(argument)));
+        }
+        return initiateAllowedPayment(argument); // watching: the check only logs, and the payer never waits for it
+    }
+
+    private Future<InitiatePaymentResult> initiateAllowedPayment(InitiatePaymentArgument argument) {
         // Step 1: Inserting the payment in the database with its payment allocations — as the SERVER acting for the
         // caller. These rows are composed here (pending/successful are values no client picks), but on the caller's
         // state they carried the bridge's clientOrigin stamp, so the write census listed them as client
@@ -282,6 +298,8 @@ public final class ServerPaymentServiceProvider implements PaymentServiceProvide
     public Future<CompletePaymentResult> completePayment(CompletePaymentArgument argument) {
         // Same synchronous read-only refusal as initiatePayment — a borrowed view must not charge.
         Future<CompletePaymentResult> refusal = refuseIfReadOnlySession("complete a payment");
+        if (refusal == null)
+            refusal = refuseIfNotThePayer("complete", argument.paymentPrimaryKey(), argument.paymentToken());
         if (refusal != null)
             return refusal;
         String gatewayName = argument.gatewayName();
@@ -494,17 +512,140 @@ public final class ServerPaymentServiceProvider implements PaymentServiceProvide
         return null;
     }
 
+    /**
+     * Whether a caller naming a payment to complete or cancel must prove it started it. Watching first (false): a
+     * caller without a valid token is logged "WOULD REFUSE" and served; true refuses it.
+     *
+     * <p>Why it exists (2026-12-13): completePayment and cancelPayment took a MoneyTransfer id from the client and
+     * checked only that the session was not a read-only support view — a caller with NO session passed. The id is
+     * sequential and about half the id space is live, so anyone could cancel anyone's payment, and an explicit
+     * cancel un-books, as SYSTEM, what the booking added since its last successful payment (the whole booking when
+     * it has no deposit). The token is the one {@link ResumePaymentToken} initiatePayment already returns: minted
+     * where the caller is known to be the one paying, per payment, signed, expiring in a day, nothing stored. It
+     * covers members, guests and the public resume-payment page alike, which an account-ownership check would not.
+     *
+     * <p>Before switching to true: the census must show "WOULD REFUSE a payment" lines only from callers that are
+     * not real payers. Every current client sends the token (the React front office, the Java WebPaymentForm); an
+     * older cached front office does not, until it reloads. A NO_KEY reason means the server cannot sign at all —
+     * enforcing then would refuse every payer.
+     */
+    static final boolean PAYMENT_TOKEN_ENFORCING = false;
+
+    /**
+     * Whether a payment may only be started on bookings the caller can read. Watching first (false): the check runs
+     * beside the payment and logs "WOULD REFUSE a payment start"; true makes the payment wait for it and refuses.
+     *
+     * <p>Why (2026-12-13): the token above proves the caller STARTED a payment, not that the booking is theirs, and
+     * initiatePayment took any booking id. So a stranger could start a payment on anyone's booking, and with the
+     * token it returns read the booker's name, reference and prices on the public resume page, and cancel it
+     * explicitly — un-booking that booking's unpaid options, or the whole booking when it has no deposit.
+     *
+     * <p>A caller with NO session is refused by name: its sessionless read of a booking by id would be admitted (bounded
+     * reads are, for Document), so a scope test proves nothing for it. Every payer has some session.
+     *
+     * <p>"Can read" is decided exactly as a client's own read of that booking would be — the client query guard, the
+     * caller's read scope and caller parameters, as ExecuteQueryMethodEndpoint applies them — so it covers a member's
+     * own account, a guest's cart session (the pay-a-balance page), and staff on the events they are granted, and
+     * cannot drift from what those callers may see. Before switching to true: the census must show the "WOULD REFUSE a
+     * payment start" lines are not real payers.
+     */
+    static final boolean PAYMENT_START_SCOPE_ENFORCING = false;
+
+    /**
+     * Succeeds when the caller can read every booking it is paying for; otherwise logs and — only when enforcing —
+     * fails. Must be CALLED synchronously at the endpoint's entry: the caller's scope is resolved from the thread.
+     * The log names booking ids and whether there was a session, never a person.
+     */
+    private static Future<Void> checkCallerMayPayBookings(PaymentAllocation[] allocations) {
+        Object userId = ThreadLocalStateHolder.getUserId();
+        if (userId instanceof SystemUserId) // the server's own callers are not naming someone else's booking
+            return Future.succeededFuture();
+        String session = userId == null ? " — no session" : " — with a session";
+        java.util.LinkedHashSet<Object> documentIds = new java.util.LinkedHashSet<>();
+        if (allocations != null)
+            for (PaymentAllocation allocation : allocations)
+                if (allocation != null && allocation.documentPrimaryKey() != null)
+                    documentIds.add(Entities.getPrimaryKey(allocation.documentPrimaryKey()));
+        if (documentIds.isEmpty())
+            return paymentStartRefused("it names no booking" + session);
+        // No session at all: refused by name, not by scope. A sessionless read of Document is admitted whenever it
+        // binds its rows (NoPrincipalReadPolicy's bounded-only arm), and naming bookings by id is exactly that, so
+        // the scope test below would pass any id for this caller. Every payer has a session: a member's, staff's,
+        // or the guest session a cart link mints (pay-a-balance and guest checkout).
+        if (userId == null)
+            return paymentStartRefused("bookings " + documentIds + session);
+        QueryArgument scoped;
+        try {
+            QueryArgument argument = DqlQueries.newQueryArgumentForDefaultDataSource(payableBookingsDql(documentIds.size()), documentIds.toArray());
+            String guardRefusal = ClientQueryGuard.refusalReason(argument);
+            if (guardRefusal != null)
+                return paymentStartRefused("the caller may not read bookings (" + guardRefusal + ")" + session);
+            Object scopeToken = ClientScopeToken.forCaller();
+            scoped = ServerCallerParameters.attach(scopeToken == null ? argument
+                : QueryArgument.builder().copy(argument).setScopeToken(scopeToken).build(), scopeToken);
+        } catch (RuntimeException e) { // scope or caller value unavailable: what a client read would be refused for
+            return paymentStartRefused("the caller's read scope could not be resolved (" + e.getMessage() + ")" + session);
+        }
+        return QueryService.executeQuery(scoped)
+            .recover(e -> Future.succeededFuture(null))
+            .compose(result -> {
+                int readable = result == null ? -1 : result.getRowCount();
+                if (readable == documentIds.size())
+                    return Future.succeededFuture();
+                return paymentStartRefused((readable < 0 ? "the caller's read of bookings " + documentIds + " failed"
+                    : (documentIds.size() - readable) + " of bookings " + documentIds + " are outside the caller's read scope") + session);
+            });
+    }
+
+    /** The read that decides it: one parameter per booking. Package-private so ResumePaymentQueriesCheck compiles it. */
+    static String payableBookingsDql(int bookingCount) {
+        StringBuilder dql = new StringBuilder("select id from Document where id in (");
+        for (int i = 1; i <= bookingCount; i++)
+            dql.append(i == 1 ? "$" : ",$").append(i);
+        return dql.append(')').toString();
+    }
+
+    private static Future<Void> paymentStartRefused(String reason) {
+        Console.log("🛡 " + (PAYMENT_START_SCOPE_ENFORCING ? "REFUSED" : "WOULD REFUSE") + " a payment start: " + reason);
+        return PAYMENT_START_SCOPE_ENFORCING
+            ? Future.failedFuture("[NotAuthorizedError] This booking cannot be paid from here")
+            : Future.succeededFuture();
+    }
+
+    /**
+     * A failed future when the caller has not shown this payment's token and the rule is enforcing; otherwise null.
+     * Synchronous, so the caller's label is still on the thread. The log names the payment id, the reason and
+     * whether there was a session — never the token (a logged token is a bearer credential) or who the person is.
+     */
+    static <T> Future<T> refuseIfNotThePayer(String action, Object paymentPrimaryKey, String paymentToken) {
+        ResumePaymentToken.Refusal reason = ResumePaymentToken.refusalFor(paymentToken, paymentPrimaryKey, System.currentTimeMillis());
+        if (reason == null)
+            return null;
+        Object userId = ThreadLocalStateHolder.getUserId();
+        if (userId instanceof SystemUserId) // the server's own jobs and gateways are not callers naming an id
+            return null;
+        Console.log("🛡 " + (PAYMENT_TOKEN_ENFORCING ? "REFUSED" : "WOULD REFUSE") + " a payment " + action
+                    + " without its token: payment " + paymentPrimaryKey + " — " + reason
+                    + (userId == null ? " — no session" : " — with a session"));
+        return PAYMENT_TOKEN_ENFORCING
+            ? Future.failedFuture("[NotAuthorizedError] This payment cannot be changed from here")
+            : null;
+    }
+
     @Override
     public Future<CancelPaymentResult> cancelPayment(CancelPaymentArgument argument) {
         // Same synchronous read-only refusal as initiatePayment: cancellation mutates the payment
         // row and can un-book options, neither of which a borrowed view may do.
         Future<CancelPaymentResult> refusal = refuseIfReadOnlySession("cancel a payment");
+        if (refusal == null)
+            refusal = refuseIfNotThePayer("cancel", argument.paymentPrimaryKey(), argument.paymentToken());
         if (refusal != null)
             return refusal;
         boolean explicit = argument.isExplicitUserCancellation();
         Future<MoneyTransfer> updated = updatePaymentStatusImpl(
                 UpdatePaymentStatusArgument.createCancelStatusArgument(
-                        argument.paymentPrimaryKey(), explicit, argument.formType(), argument.paymentMethod()));
+                        argument.paymentPrimaryKey(), explicit, argument.formType(), argument.paymentMethod()),
+                true);
         // Only un-book unpaid options on EXPLICIT cancellation. An abandonment
         // (explicit=false: popup dismissed, window closed, wallet sheet swiped
         // away) leaves the document changes intact, so if the user retries and
@@ -623,10 +764,15 @@ public final class ServerPaymentServiceProvider implements PaymentServiceProvide
 
     @Override
     public Future<Void> updatePaymentStatus(UpdatePaymentStatusArgument argument) {
-        return updatePaymentStatusImpl(argument).mapEmpty();
+        return updatePaymentStatusImpl(argument, false).mapEmpty();
     }
 
-    private Future<MoneyTransfer> updatePaymentStatusImpl(UpdatePaymentStatusArgument argument) {
+    /**
+     * @param clientCancellation true when a CLIENT cancels through {@link #cancelPayment}: a successful payment is then
+     *                           refused rather than overwritten. Gateways and the server's own jobs pass false — a
+     *                           gateway reporting a reversal is entitled to change a recorded outcome; a client is not.
+     */
+    private Future<MoneyTransfer> updatePaymentStatusImpl(UpdatePaymentStatusArgument argument, boolean clientCancellation) {
         UpdateStore updateStore = UpdateStore.create(DataSourceModelService.getDefaultDataSourceModel());
         MoneyTransfer moneyTransfer = updateStore.updateEntity(MoneyTransfer.class, argument.paymentPrimaryKey());
         String gatewayResponse = argument.gatewayResponse();
@@ -643,9 +789,19 @@ public final class ServerPaymentServiceProvider implements PaymentServiceProvide
             fieldsToLoad += ",pending";
         }
         boolean unknownOutcome = GatewayCompletePaymentResult.isUnknownOutcomeStatus(gatewayStatus);
-        if (unknownOutcome) // An unknown outcome must never overwrite a success recorded meanwhile (see below)
+        if (unknownOutcome || clientCancellation) // Neither may overwrite a recorded success (see below)
             fieldsToLoad += ",successful";
         return moneyTransfer.<MoneyTransfer>onExpressionLoaded(fieldsToLoad).compose(x -> {
+            // A client never cancels a payment that succeeded (authorised included). Before 2026-12-13 a cancel set
+            // pending=false, successful=false whatever the row held, so any caller naming a paid transfer's id
+            // flipped it to unpaid — and an explicit cancel then un-booked the options it had paid for, or the
+            // whole booking when it had no deposit, as SYSTEM. It also happened innocently: a payer closing the
+            // window after a webhook had recorded the success overwrote that success with "Abandoned". A declined
+            // (failed) payment stays cancellable: that is the payer giving up after a refusal.
+            if (clientCancellation && Booleans.isTrue(x.isSuccessful())) {
+                Console.log("🛡 REFUSED a payment cancel: payment " + argument.paymentPrimaryKey() + " is already successful");
+                return Future.failedFuture("[PaymentAlreadySuccessfulError] This payment has already succeeded and cannot be cancelled");
+            }
             // Two completion attempts for the same transfer can overlap (a client retry while the first is still in
             // flight). The second then gets a duplicate answer, i.e. an unknown outcome, which may arrive after the
             // first one recorded the payment as successful: keep the success.

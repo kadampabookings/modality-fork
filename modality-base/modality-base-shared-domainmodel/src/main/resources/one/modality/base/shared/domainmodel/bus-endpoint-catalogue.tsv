@@ -37,6 +37,11 @@
 # which answer an event id with its programme, its rates and its bed availability. Each needs somebody
 # to decide what it is for; until then the row says so.
 #
+# THREE OF THE SIX ARE NOW CLASSIFIED (2026-12-13): initiatePayment, completePayment and cancelPayment, with
+# the guards added that day -- the payment's token on complete and cancel, the caller's read scope over the
+# bookings on initiate (both watching first), and no client cancel of a successful payment. Three remain:
+# getPaymentMethods, loadPolicy and loadAvailabilities.
+#
 # A NOTE ON READING THE AUDIENCE COLUMN. The tiers NEST, as they do in domain-class-visibility.tsv: a
 # row says the LOWEST kind of caller the operation is meant to admit, so 'g' admits a guest, a member
 # and the back office. 'public' therefore means a successful call needs no session at all -- for most
@@ -133,10 +138,10 @@ modality/service/userSettings/get	fo	read	The caller's own user settings, as the
 modality/service/userSettings/patch	fo	write	Changes some of the caller's own user settings and replies with the whole merged document, so a client that patched one key learns what another device wrote. MemberSessionGuard: the argument names keys, never whose settings they are; the patch is validated before the guard and before any SQL. Takes [key, value, key, value, ...].
 modality/service/volunteer/answerArrival	public	write	A volunteer confirms or cancels their arrival from the link the coordinators emailed, and the application's id comes back. Callable signed out by design: the emailed token is the authorisation, under a per-caller-address rate limit. CLOSED TODAY - VolunteerLinkAnswers.PUBLIC_LINKS_OPEN is false while volunteering is back office only, so every call is refused. Takes [token, confirm|cancel, reason?].
 modality/service/volunteer/answerDates	public	write	A volunteer accepts the dates the coordinators proposed, or counters with their own, from the emailed link. Callable signed out by design: the token is the authorisation, under a per-caller-address rate limit. CLOSED TODAY - PUBLIC_LINKS_OPEN is false, so every call is refused. Takes [token, accept] or [token, counter, startDate, endDate, comment?].
-service/payment/cancelPayment	?	?	
-service/payment/completePayment	?	?	
+service/payment/cancelPayment	public	write	Cancels or abandons a payment the caller started; an explicit cancel also un-books, as SYSTEM, a recurring booking's options added since its last successful payment (the whole booking with no deposit). Reachable with no session, since a payer may have none. The payment's token from initiatePayment proves the caller started it (PAYMENT_TOKEN_ENFORCING, watching since 2026-12-13); a successful payment is refused outright. Takes a CancelPaymentArgument.
+service/payment/completePayment	public	write	Charges an embedded payment through its gateway and records the outcome; never charges twice (an already successful or undecided transfer is answered from the record). Reachable with no session. The payment's token from initiatePayment proves the caller started it (PAYMENT_TOKEN_ENFORCING, watching since 2026-12-13). Takes a CompletePaymentArgument.
 service/payment/getPaymentMethods	?	?	
-service/payment/initiatePayment	?	?	
+service/payment/initiatePayment	public	write	Creates a pending payment on the bookings named and returns the gateway's form and the payment's token. Reachable with no session (a guest pays through a cart-link session). The caller must be able to read every booking it pays for, decided as a client read of them would be (PAYMENT_START_SCOPE_ENFORCING, watching since 2026-12-13). Takes an InitiatePaymentArgument.
 service/payment/loadCartBookings	public	read	The pay-a-balance page's one read, composed by the server rather than as client DQL, returning the cart's bookings as a QueryResult. Unauthenticated by design - the page exists to be forwarded to somebody with no account - with the cart uuid as the authorization (LoadCartBookingsArgument records why possession of it satisfies the ownership rule). Takes a LoadCartBookingsArgument.
 service/payment/loadCartSummary	public	read	How many bookings a cart holds and how many are cancelled - two integers, replacing /cart's unfiltered client probe once Document became a scoped read root. Unauthenticated by design, the cart uuid being the authorization; deliberately an existence oracle on /cart, which /pay-cart deliberately is not. Takes a LoadCartBookingsArgument.
 service/payment/resumePayment	public	read	What happened to one payment, for whoever made it - server-composed because the page is public and the client reads it replaces returned booker names, addresses and amounts keyed by a sequential id. Unauthenticated by design, since a gateway redirect arrives with no session; the resume token is the whole authorization and is checked before anything is read (ResumePaymentArgument). Takes a ResumePaymentArgument.
