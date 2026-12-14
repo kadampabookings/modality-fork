@@ -41,7 +41,8 @@ public final class ClientPaymentUtil {
             WebViewPane.isBrowser(),
             "https".equalsIgnoreCase(WindowLocation.getProtocol()),
             routeToUrl(returnRoute),
-            routeToUrl(cancelRoute)
+            routeToUrl(cancelRoute),
+            null // a signed-in legacy front office: its own read of the booking is the proof
         );
     }
 

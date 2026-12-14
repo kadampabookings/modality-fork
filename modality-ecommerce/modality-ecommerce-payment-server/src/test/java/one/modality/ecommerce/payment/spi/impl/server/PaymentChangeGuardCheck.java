@@ -77,6 +77,14 @@ public class PaymentChangeGuardCheck {
             check("cancelPayment is the client cancellation that refuses a successful payment",
                   source.contains("argument.paymentPrimaryKey(), explicit, argument.formType(), argument.paymentMethod()),\n                true);"));
             check("the gateways' status updates are not", source.contains("return updatePaymentStatusImpl(argument, false).mapEmpty();"));
+            check("a payment start is watched, for now", source.contains("static final boolean PAYMENT_START_SCOPE_ENFORCING = false;"));
+            check("a payment start passes the cart the client presents",
+                  source.contains("checkCallerMayPayBookings(argument.paymentAllocations(), argument.cartUuid())"));
+            check("a cart holding every booking settles it before any refusal is logged",
+                  source.indexOf("result.getRowCount() == documentIds.size()\n                ? Future.succeededFuture()\n                : scopeRefusal")
+                  > 0);
+            check("the scope check only answers a reason; it never logs",
+                  !between(source, "private static Future<String> scopeRefusalFor", "static String cartBookingsDql").contains("paymentStartRefused("));
             check("the refusal reads the payment's success before writing",
                   source.contains("if (clientCancellation && Booleans.isTrue(x.isSuccessful())) {"));
         }
@@ -85,6 +93,11 @@ public class PaymentChangeGuardCheck {
         System.out.println(pass + " passed, " + fail + " failed");
         if (fail > 0)
             System.exit(1);
+    }
+
+    static String between(String text, String from, String to) {
+        int a = text.indexOf(from), b = a < 0 ? -1 : text.indexOf(to, a);
+        return a < 0 || b < 0 ? "MISSING paymentStartRefused(" : text.substring(a, b);
     }
 
     static String readSource() {

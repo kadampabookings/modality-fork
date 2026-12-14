@@ -1,0 +1,31 @@
+-- Lets the back-office read scope of Person be answered from an index instead of the document table.
+--
+-- A member of staff reads the persons of their organisations plus everyone booked on an event they
+-- are granted (PersonReadScope.GRANTED_PEOPLE). The second arm is
+--   select person_id from document where event_id in (<granted events>)
+-- and with only document_event_id_idx it fetches every one of those bookings from the table just to
+-- read person_id. For organisation 1 that is 162,360 bookings on 77 events - 60% of the table - and
+-- the set is built once per reference to Person in the statement. The back-office Customers list
+-- references it eleven times (root, accountPerson join, nine count subqueries).
+--
+-- Measured 2026-12-14:
+--   staging, EXPLAIN ANALYZE of the Customers list for organisation 1: 0.8 s unscoped, 36.1 s scoped;
+--     one build of the set = 3.75 s, of which 3.4 s is reading document pages (~41,700 buffers).
+--   local Postgres 17 at staging's volume (synthetic rows from staging's per-event booking counts,
+--     90 MB shared buffers): with this index every build becomes an Index Only Scan with 0 heap
+--     fetches, 18,500 -> 2,600 buffers per build, 155,000 -> 27,700 for the whole statement. A Person
+--     read by id is unchanged (17 buffers, 0.2 ms). Index size 6.4 MB.
+--   NOT measured: the wall-clock gain on staging or production. Locally the disk is fast enough that
+--     the time did not move (~100 ms of CPU per build remains). Re-run the EXPLAIN on staging after
+--     this applies.
+--
+-- The index-only scan needs document's visibility map to be current, i.e. autovacuum keeping up
+-- (staging 2026-12-14: 15,545 of 15,545 pages all-visible).
+--
+-- Idempotent via IF NOT EXISTS - a no-op where the same-named index was already created by hand with
+-- scripts/create-document-event-person-index.sql (CONCURRENTLY), which is how it should reach
+-- PRODUCTION before this deploys there: a plain CREATE INDEX takes a SHARE lock that blocks every
+-- write to document for the build (about a second at 270k rows), and document is the table bookings
+-- write. Plain here because CONCURRENTLY cannot run inside the migration transaction.
+
+CREATE INDEX IF NOT EXISTS document_event_person_idx ON public.document (event_id, person_id);

@@ -8,6 +8,7 @@ import dev.webfx.platform.console.Console;
 import dev.webfx.platform.util.Numbers;
 import dev.webfx.platform.util.http.HttpResponseStatus;
 import dev.webfx.platform.util.vertx.VertxInstance;
+import dev.webfx.platform.util.Booleans;
 import dev.webfx.stack.orm.entity.EntityStore;
 import dev.webfx.stack.orm.entity.UpdateStore;
 import dev.webfx.stack.session.state.SystemUserId;
@@ -171,6 +172,13 @@ public final class PayPalRestApiJob implements ApplicationJob {
                 boolean successful = captureResult.paymentStatus().isSuccessful();
                 Console.log(logPrefix + "Capture result: status=" + captureResult.paymentStatus()
                     + ", transactionRef=" + captureResult.gatewayTransactionRef());
+                // The order says which payment it was created for. Until this check nobody read it
+                // back, so the payment credited was whichever one the URL named.
+                String mismatch = orderPaymentMismatch(captureResult.gatewayResponse(), moneyTransferId, logPrefix);
+                if (mismatch != null) {
+                    Console.log("\uD83D\uDEE1 REFUSED a payment capture: " + mismatch);
+                    return Future.failedFuture("[PaymentOrderMismatchError] " + mismatch);
+                }
                 return PAYPAL_HISTORY_USER_ID.callAndReturn(() ->
                     PaymentService.updatePaymentStatus(
                         UpdatePaymentStatusArgument.createCapturedStatusArgument(
@@ -218,14 +226,15 @@ public final class PayPalRestApiJob implements ApplicationJob {
         Object paymentPk             = Numbers.toShortestNumber(moneyTransferId);
         final String finalReactCancelUrl = reactCancelUrl;
 
-        PAYPAL_HISTORY_USER_ID.callAndReturn(() ->
-            PaymentService.updatePaymentStatus(
-                UpdatePaymentStatusArgument.createCancelStatusArgument(paymentPk, true))
-        ).onComplete(ar -> {
-            if (ar.failed())
-                Console.error(logPrefix + "Error cancelling payment " + paymentPk, ar.cause());
-            redirectTo(ctx, finalReactCancelUrl);
-        });
+        refuseCancelOfSuccessfulPayment(paymentPk, logPrefix)
+            .compose(ignored -> PAYPAL_HISTORY_USER_ID.callAndReturn(() ->
+                PaymentService.updatePaymentStatus(
+                    UpdatePaymentStatusArgument.createCancelStatusArgument(paymentPk, true)))
+            ).onComplete(ar -> {
+                if (ar.failed())
+                    Console.error(logPrefix + "Error cancelling payment " + paymentPk, ar.cause());
+                redirectTo(ctx, finalReactCancelUrl);
+            });
     }
 
     private static void redirectTo(RoutingContext ctx, String url) {
@@ -463,6 +472,127 @@ public final class PayPalRestApiJob implements ApplicationJob {
                 .onSuccess(v -> Console.log(logPrefix + "✅  Updated status=" + gatewayStatus + " for payment " + paymentPk))
                 .onFailure(e -> Console.error(logPrefix + "⛔️  Failed to update status=" + gatewayStatus + " for payment " + paymentPk, e))
         );
+    }
+
+    /**
+     * Refuses to cancel a payment that already succeeded, before anything is written.
+     *
+     * <p>{@code updatePaymentStatusImpl} already holds this rule, and its javadoc states the
+     * principle it rests on: <em>"Gateways and the server's own jobs pass false -- a gateway
+     * reporting a reversal is entitled to change a recorded outcome; a client is not."</em> That is
+     * right. The defect was that this route was counted on the gateway's side of it. It is not
+     * PayPal speaking: it is the payer's browser following a redirect to a public URL with a
+     * sequential money_transfer id in its path, which anyone can call with any id and any HTTP verb.
+     * So it was handed a gateway's entitlement to overwrite a recorded success, and
+     * {@code setSuccessful(false)} ran unconditionally -- the prior value was not even loaded,
+     * because {@code fieldsToLoad} only gains {@code successful} when the caller is a client or the
+     * outcome is unknown, and a cancel is neither.
+     *
+     * <p>The guard is here, at the HTTP boundary, rather than reached by passing
+     * {@code clientCancellation = true} down the SPI. Those are not the same change.
+     * {@code PaymentServiceProvider} has a second implementor, {@code RemotePaymentServiceProvider},
+     * which is the client-side one backed by the bus -- so a "cancel as a client" method on that
+     * interface would create a new client-callable way to cancel a payment, in order to fix a
+     * client-reachable cancel. The rule belongs at each trust boundary that needs it:
+     * {@code :839} guards the bus, this guards the redirect.
+     *
+     * <p>An abandonment is untouched. A payer closing the PayPal window leaves a transfer that is
+     * not successful, so this returns succeeded and the recording that follows is exactly what it
+     * was before -- same flags, same history comment. Only an already-successful transfer is
+     * refused, matching {@code :839} exactly, including an authorised one (pending and successful),
+     * since that also has {@code successful} true.
+     *
+     * <p>An id that matches no transfer is refused rather than passed through: not being able to
+     * check whether a payment is already paid is not a reason to go ahead and unpay it.
+     */
+    private static Future<Void> refuseCancelOfSuccessfulPayment(Object paymentPk, String logPrefix) {
+        return EntityStore.create()
+            .<MoneyTransfer>executeQuery("select successful from MoneyTransfer where id=$1", paymentPk)
+            .compose(transfers -> {
+                if (transfers.isEmpty()) {
+                    Console.log("\uD83D\uDEE1 REFUSED a payment cancel: no payment " + paymentPk + " to cancel");
+                    return Future.failedFuture("[PaymentNotFoundError] No payment " + paymentPk);
+                }
+                if (Booleans.isTrue(transfers.get(0).isSuccessful())) {
+                    // Ids only: this reaches a log no erasure routine rewrites.
+                    Console.log("\uD83D\uDEE1 REFUSED a payment cancel: payment " + paymentPk
+                        + " is already successful, and this route is a browser redirect, not PayPal");
+                    return Future.failedFuture("[PaymentAlreadySuccessfulError] Payment " + paymentPk
+                        + " has already succeeded and cannot be cancelled");
+                }
+                return Future.succeededFuture();
+            });
+    }
+
+    /**
+     * Whether to refuse a capture whose response carries NO {@code reference_id} at all, as opposed
+     * to one carrying a different payment's.
+     *
+     * <p>A mismatch is refused from the start: it is not ambiguous. A missing reference is not the
+     * same thing — it would mean PayPal did not echo back what we sent, which should never happen
+     * and which no log has ever shown, but if it did happen this flag is the difference between a
+     * warning and a payer who cannot complete a payment they have already been charged for. It
+     * stays false for one release while the logs are watched, then flips. Same staging as the
+     * webhook signature work and as {@code PAYMENT_TOKEN_ENFORCING}.
+     */
+    private static final boolean REFUSE_CAPTURE_WITHOUT_REFERENCE = false;
+
+    /**
+     * The reason this capture must not be written to this payment, or null when it may be.
+     *
+     * <p>This is the PayPal counterpart of Stripe's {@code proveIntentBelongsToPayment}. The return
+     * URL is a public, unauthenticated endpoint carrying a sequential money_transfer id in its path,
+     * and the PayPal order id in its query string: two attacker-choosable halves. What binds them is
+     * that every order KBS3 creates carries the money_transfer key as
+     * {@code purchase_units[0].reference_id} -- set at {@code PayPalPaymentGateway}'s order-creation
+     * body, and set there since the gateway's first commit (a29577c83, 2026-04-19). PayPal echoes it
+     * in the capture response, which is why this can be checked without a second API call.
+     *
+     * <p>Before this check the capture response was passed straight to
+     * {@code createCapturedStatusArgument} and persisted to {@code money_transfer.gatewayResponse},
+     * so on a mismatch the evidence was written to the database and never read.
+     *
+     * <p>Every order that can be in flight across the deploy of this check already carries a
+     * reference, so a payment started under the old code and returning under the new one compares
+     * equal and proceeds. That is why this can ship without a migration window.
+     *
+     * @param captureResponse the raw capture response body, as PayPal returned it
+     * @param moneyTransferId the payment named in the return URL's path
+     */
+    private static String orderPaymentMismatch(String captureResponse, String moneyTransferId, String logPrefix) {
+        String referenceId = captureResponse == null ? null : extractReferenceIdFromOrderEvent(captureResponse);
+        if (referenceId == null) {
+            String reason = "the PayPal capture response for payment " + moneyTransferId
+                + " carries no purchase_units[0].reference_id, so the order cannot be tied to the payment";
+            if (REFUSE_CAPTURE_WITHOUT_REFERENCE)
+                return reason;
+            Console.warn(logPrefix + "\u26A0\uFE0F  WOULD REFUSE a payment capture: " + reason
+                + " \u2014 proceeding, because REFUSE_CAPTURE_WITHOUT_REFERENCE is false");
+            return null;
+        }
+        if (samePaymentKey(referenceId, moneyTransferId))
+            return null;
+        // Ids only. This line reaches the server log, which no erasure routine rewrites, so it never
+        // widens to the amount, the payer or the gateway payload.
+        return "the PayPal order was created for payment " + referenceId
+             + ", but the return URL names payment " + moneyTransferId;
+    }
+
+    /**
+     * Whether two spellings name the same money_transfer. Compared as text first, then as numbers,
+     * so that a difference of spelling alone -- a leading zero, a trailing {@code .0} from some
+     * future formatting change -- cannot refuse a payer whose money has already left their account.
+     * Only a genuinely different key gets refused.
+     */
+    private static boolean samePaymentKey(String a, String b) {
+        if (a == null || b == null)
+            return false;
+        a = a.trim();
+        b = b.trim();
+        if (a.equals(b))
+            return true;
+        Object na = Numbers.toShortestNumber(a), nb = Numbers.toShortestNumber(b);
+        return na != null && nb != null && na.toString().equals(nb.toString());
     }
 
     /**

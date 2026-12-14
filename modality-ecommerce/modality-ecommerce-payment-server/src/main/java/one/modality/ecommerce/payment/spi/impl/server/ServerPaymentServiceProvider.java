@@ -180,7 +180,7 @@ public final class ServerPaymentServiceProvider implements PaymentServiceProvide
         if (refusal != null)
             return refusal;
         // Asked here, synchronously, while the caller is still on the thread (see checkCallerMayPayBookings).
-        Future<Void> mayPay = checkCallerMayPayBookings(argument.paymentAllocations());
+        Future<Void> mayPay = checkCallerMayPayBookings(argument.paymentAllocations(), argument.cartUuid());
         if (PAYMENT_START_SCOPE_ENFORCING) {
             Object callerUserId = ThreadLocalStateHolder.getUserId();
             return mayPay.compose(v -> ThreadLocalStateHolder.runWithState(
@@ -540,8 +540,10 @@ public final class ServerPaymentServiceProvider implements PaymentServiceProvide
      * token it returns read the booker's name, reference and prices on the public resume page, and cancel it
      * explicitly — un-booking that booking's unpaid options, or the whole booking when it has no deposit.
      *
-     * <p>A caller with NO session is refused by name: its sessionless read of a booking by id would be admitted (bounded
-     * reads are, for Document), so a scope test proves nothing for it. Every payer has some session.
+     * <p>A caller may instead present the bookings' cart (InitiatePaymentArgument.cartUuid): every booking named being in
+     * that cart is proof enough. That is how a guest checking out pays — with NO session, traced 2026-12-13 — and a
+     * caller with no session and no such cart is refused by name, since its sessionless read of a booking by id would
+     * be admitted (bounded reads are, for Document) and a scope test would prove nothing.
      *
      * <p>"Can read" is decided exactly as a client's own read of that booking would be — the client query guard, the
      * caller's read scope and caller parameters, as ExecuteQueryMethodEndpoint applies them — so it covers a member's
@@ -556,7 +558,7 @@ public final class ServerPaymentServiceProvider implements PaymentServiceProvide
      * fails. Must be CALLED synchronously at the endpoint's entry: the caller's scope is resolved from the thread.
      * The log names booking ids and whether there was a session, never a person.
      */
-    private static Future<Void> checkCallerMayPayBookings(PaymentAllocation[] allocations) {
+    private static Future<Void> checkCallerMayPayBookings(PaymentAllocation[] allocations, String cartUuid) {
         Object userId = ThreadLocalStateHolder.getUserId();
         if (userId instanceof SystemUserId) // the server's own callers are not naming someone else's booking
             return Future.succeededFuture();
@@ -568,33 +570,69 @@ public final class ServerPaymentServiceProvider implements PaymentServiceProvide
                     documentIds.add(Entities.getPrimaryKey(allocation.documentPrimaryKey()));
         if (documentIds.isEmpty())
             return paymentStartRefused("it names no booking" + session);
-        // No session at all: refused by name, not by scope. A sessionless read of Document is admitted whenever it
-        // binds its rows (NoPrincipalReadPolicy's bounded-only arm), and naming bookings by id is exactly that, so
-        // the scope test below would pass any id for this caller. Every payer has a session: a member's, staff's,
-        // or the guest session a cart link mints (pay-a-balance and guest checkout).
+        // The scope check is STARTED now, on this thread, whether or not the cart proof below settles it: after the
+        // cart query's async hop the caller is no longer on the thread. It answers a reason (null = readable) and logs
+        // nothing, so a payment the cart proves is never logged as a refusal.
+        Future<String> scopeRefusal = scopeRefusalFor(documentIds, userId, session);
+        if (cartUuid == null || cartUuid.isEmpty())
+            return scopeRefusal.compose(reason -> reason == null ? Future.succeededFuture() : paymentStartRefused(reason));
+        // A cart the caller holds proves the bookings are its own when every one of them is in it: how a guest
+        // checking out with no session pays (the React checkout keeps the cart its submission created), and how a
+        // cart link opened while signed in as somebody else pays. The uuid is unguessable and is the credential the
+        // pay-a-balance page already rests on. Asked as the SERVER: a cart is not a client read.
+        Object[] parameters = new Object[documentIds.size() + 1];
+        parameters[0] = cartUuid;
+        int p = 1;
+        for (Object id : documentIds)
+            parameters[p++] = id;
+        return QueryService.executeQuery(DqlQueries.newQueryArgumentForDefaultDataSource(cartBookingsDql(documentIds.size()), parameters))
+            .recover(e -> Future.succeededFuture(null)) // a malformed uuid fails its cast: no proof, not an error
+            .compose(result -> result != null && result.getRowCount() == documentIds.size()
+                ? Future.succeededFuture()
+                : scopeRefusal.compose(reason -> reason == null ? Future.succeededFuture()
+                    : paymentStartRefused(reason + "; the cart presented does not hold them all")));
+    }
+
+    /**
+     * Null when the caller can read every booking, as a client read would decide; otherwise why not. Logs nothing.
+     * Must be called on the caller's thread (it resolves the caller's scope synchronously).
+     */
+    private static Future<String> scopeRefusalFor(java.util.Set<Object> documentIds, Object userId, String session) {
+        // No session at all: no read proves anything. A sessionless read of Document is admitted whenever it binds its
+        // rows (NoPrincipalReadPolicy's bounded-only arm), and naming bookings by id is exactly that, so a scope test
+        // would pass any id. Such a caller proves its bookings with their cart instead (guest checkout, traced
+        // 2026-12-13: it reaches here with no principal, holding the cart its submission created).
         if (userId == null)
-            return paymentStartRefused("bookings " + documentIds + session);
+            return Future.succeededFuture("bookings " + documentIds + session);
         QueryArgument scoped;
         try {
             QueryArgument argument = DqlQueries.newQueryArgumentForDefaultDataSource(payableBookingsDql(documentIds.size()), documentIds.toArray());
             String guardRefusal = ClientQueryGuard.refusalReason(argument);
             if (guardRefusal != null)
-                return paymentStartRefused("the caller may not read bookings (" + guardRefusal + ")" + session);
+                return Future.succeededFuture("the caller may not read bookings (" + guardRefusal + ")" + session);
             Object scopeToken = ClientScopeToken.forCaller();
             scoped = ServerCallerParameters.attach(scopeToken == null ? argument
                 : QueryArgument.builder().copy(argument).setScopeToken(scopeToken).build(), scopeToken);
         } catch (RuntimeException e) { // scope or caller value unavailable: what a client read would be refused for
-            return paymentStartRefused("the caller's read scope could not be resolved (" + e.getMessage() + ")" + session);
+            return Future.succeededFuture("the caller's read scope could not be resolved (" + e.getMessage() + ")" + session);
         }
         return QueryService.executeQuery(scoped)
             .recover(e -> Future.succeededFuture(null))
             .compose(result -> {
                 int readable = result == null ? -1 : result.getRowCount();
                 if (readable == documentIds.size())
-                    return Future.succeededFuture();
-                return paymentStartRefused((readable < 0 ? "the caller's read of bookings " + documentIds + " failed"
+                    return Future.succeededFuture((String) null);
+                return Future.succeededFuture((readable < 0 ? "the caller's read of bookings " + documentIds + " failed"
                     : (documentIds.size() - readable) + " of bookings " + documentIds + " are outside the caller's read scope") + session);
             });
+    }
+
+    /** The cart proof: the bookings named that are in the cart presented ($1), one parameter per booking after it. */
+    static String cartBookingsDql(int bookingCount) {
+        StringBuilder dql = new StringBuilder("select id from Document where cart.uuid=$1 and id in (");
+        for (int i = 2; i <= bookingCount + 1; i++)
+            dql.append(i == 2 ? "$" : ",$").append(i);
+        return dql.append(')').toString();
     }
 
     /** The read that decides it: one parameter per booking. Package-private so ResumePaymentQueriesCheck compiles it. */

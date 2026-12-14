@@ -346,6 +346,14 @@ public final class ProtectedEntityWritesJob implements ApplicationJob {
         // the entity-write policies below and deliberately comes first: MonitorAccess fails closed, so the
         // only thing a late or skipped registration can do is refuse callers it should have admitted.
         MonitorAccessPolicy.install();
+        // And the floor under every bus address: who may CALL each of the 122 the server serves, read from the
+        // catalogue's audience column at the one point every client call passes through. Registered here for the
+        // same two reasons — this job boots on every Modality server, and a registration line costs no regenerated
+        // module-info — and registered unconditionally, so the wiring is exercised by every boot rather than first
+        // on the day BusCallEntryPolicy.ENFORCING flips. It is observing until then: a call it would refuse is
+        // logged and let through. It is a FLOOR and not an authorization — it sees a caller and an address, never
+        // the row a call is about, so the per-target checks around it are not made redundant by it.
+        BusCallEntryPolicy.install();
         // The pre-filter needs every name this policy can react to, including the entities that are
         // protected only at field level — a statement naming one of those must still be parsed, or the
         // field rule would never be reached.

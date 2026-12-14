@@ -55,6 +55,9 @@ import static dev.webfx.platform.util.http.HttpResponseStatus.*;
  */
 public final class BunnyStreamRestService implements ApplicationModuleBooter {
 
+    /** What the two "do it and tell me nothing" operations answer on the bus, where the routes send a 204. */
+    private static final String DONE_JSON = "{\"ok\":true}";
+
     private static final String LIBRARY_PATH = "/rest/videos/library";
     private static final String INIT_PATH    = "/rest/videos/init";
     private static final String STATUS_PATH  = "/rest/videos/status";
@@ -73,7 +76,7 @@ public final class BunnyStreamRestService implements ApplicationModuleBooter {
     /** Bunny's library-videos paging cap. Anything larger is silently clamped server-side
      *  by Bunny, but we clamp here to keep the client honest. */
     private static final int MAX_VIDEOS_PER_PAGE = 1000;
-    private static final int DEFAULT_VIDEOS_PER_PAGE = 100;
+    static final int DEFAULT_VIDEOS_PER_PAGE = 100;  // package-private: the bus endpoint's default too
 
     /** Bunny Stream numeric statuses (https://docs.bunny.net/reference/video_getvideo). */
     private static final int BUNNY_STATUS_FINISHED = 4;
@@ -152,17 +155,23 @@ public final class BunnyStreamRestService implements ApplicationModuleBooter {
             sendError(ctx, BAD_REQUEST_400, "missing scheduledItemId");
             return;
         }
-        loadCredentials(sessionId).onComplete(ar -> {
-            if (ar.failed()) {
-                sendError(ctx, INTERNAL_SERVER_ERROR_500, ar.cause().getMessage());
-                return;
-            }
-            BunnyCredentials creds = ar.result();
+        library(sessionId)
+                .onSuccess(body -> sendJson(ctx, OK_200, body))
+                .onFailure(err -> sendError(ctx, INTERNAL_SERVER_ERROR_500, err.getMessage()));
+    }
+
+    /**
+     * The scheduled item's Bunny library, for the Publish Video tab's chip and its empty state.
+     *
+     * <p>Succeeds whatever Bunny answers — missing credentials and a failed call are both states the
+     * tab renders, not errors — so only a failure to read the credentials from the database fails the
+     * future. {@link LoadVideoLibraryEndpoint} authorises it.
+     */
+    static Future<String> library(long scheduledItemId) {
+        return loadCredentials(scheduledItemId).compose(creds -> {
             List<String> missing = creds.missingFields();
-            if (!missing.isEmpty()) {
-                sendJson(ctx, OK_200, jsonLibraryMissing(missing));
-                return;
-            }
+            if (!missing.isEmpty())
+                return Future.succeededFuture(jsonLibraryMissing(missing));
             // Same fallback chain as handleLibraryInfo — the account API returns
             // a non-empty Name, the Stream API often doesn't. The API client's
             // fetchJsonChecked() already maps HTTP non-2xx AND HTTP-200-with-
@@ -170,15 +179,15 @@ public final class BunnyStreamRestService implements ApplicationModuleBooter {
             // "[getVideoLibrary|401] …"), so we just pass the failure message
             // through to the React side, which routes it via the [endpoint|status]
             // tag to the right user-facing bucket (badApiKey / libraryNotFound / …).
-            BunnyStreamApiClient.getVideoLibrary(creds.libraryId, creds.apiKey)
+            return BunnyStreamApiClient.getVideoLibrary(creds.libraryId, creds.apiKey)
                     .recover(err -> BunnyStreamApiClient.getLibrary(creds.libraryId, creds.streamApiKey))
-                    .onSuccess(json -> {
+                    .map(json -> {
                         // Bunny library API field is "Name" (capital N); fall back gracefully.
                         String name = json.getString("Name");
                         if (isBlank(name)) name = json.getString("name");
-                        sendJson(ctx, OK_200, jsonLibraryOk(creds.libraryId, creds.pullZoneId, name));
+                        return jsonLibraryOk(creds.libraryId, creds.pullZoneId, name);
                     })
-                    .onFailure(err -> sendJson(ctx, OK_200, jsonLibraryError(messageOf(err))));
+                    .recover(err -> Future.succeededFuture(jsonLibraryError(messageOf(err))));
         });
     }
 
@@ -195,7 +204,20 @@ public final class BunnyStreamRestService implements ApplicationModuleBooter {
             sendError(ctx, BAD_REQUEST_400, "missing title");
             return;
         }
-        loadCredentials(sessionId).compose(creds -> {
+        initUpload(sessionId, title)
+        .onSuccess(json -> sendJson(ctx, OK_200, json))
+        .onFailure(err -> sendError(ctx, INTERNAL_SERVER_ERROR_500, err.getMessage()));
+    }
+
+    /**
+     * Creates the Bunny video the browser is about to upload to, and signs the TUS request.
+     *
+     * <p>A write: it makes a video in the library, and the signature it returns lets the browser put
+     * bytes there directly (they never pass through this server). {@link InitVideoUploadEndpoint} is
+     * where that is authorised.
+     */
+    static Future<String> initUpload(long scheduledItemId, String title) {
+        return loadCredentials(scheduledItemId).compose(creds -> {
             if (!creds.isComplete()) {
                 return Future.failedFuture(missingMessage(creds.missingFields()));
             }
@@ -204,9 +226,7 @@ public final class BunnyStreamRestService implements ApplicationModuleBooter {
                         BunnyStreamApiClient.TusAuth auth = BunnyStreamApiClient.buildTusSignature(creds.libraryId, creds.streamApiKey, guid);
                         return jsonInitResponse(guid, creds.libraryId, creds.pullZoneId, auth);
                     });
-        })
-        .onSuccess(json -> sendJson(ctx, OK_200, json))
-        .onFailure(err -> sendError(ctx, INTERNAL_SERVER_ERROR_500, err.getMessage()));
+        });
     }
 
     /** Title can come from JSON body or from the {@code title} query parameter (fallback for clients
@@ -246,8 +266,20 @@ public final class BunnyStreamRestService implements ApplicationModuleBooter {
             sendError(ctx, BAD_REQUEST_400, "missing scheduledItemId or guid");
             return;
         }
-        long sessionIdValue = sessionId;
-        loadCredentials(sessionIdValue).compose(creds -> {
+        uploadStatus(sessionId, guid)
+        .onSuccess(body -> sendJson(ctx, OK_200, body))
+        .onFailure(err -> sendError(ctx, INTERNAL_SERVER_ERROR_500, err.getMessage()));
+    }
+
+    /**
+     * How far Bunny has got with the video, and — once one resolution has landed — publishes the
+     * session.
+     *
+     * <p>Reads like a poll and writes like a submit: {@code BunnyStreamPublisher.finalizeFinishedUpload}
+     * sets the Media row live. {@link LoadVideoUploadStatusEndpoint} is where that is authorised.
+     */
+    static Future<String> uploadStatus(long scheduledItemId, String guid) {
+        return loadCredentials(scheduledItemId).compose(creds -> {
             if (!creds.isComplete()) {
                 return Future.failedFuture(missingMessage(creds.missingFields()));
             }
@@ -268,14 +300,12 @@ public final class BunnyStreamRestService implements ApplicationModuleBooter {
                         boolean shouldPublish = status == BUNNY_STATUS_FINISHED || resolutions.length > 0;
                         if (shouldPublish) {
                             return BunnyStreamPublisher.finalizeFinishedUpload(
-                                            sessionIdValue, guid, creds.pullZoneId, durationMillis > 0 ? durationMillis : null)
+                                            scheduledItemId, guid, creds.pullZoneId, durationMillis > 0 ? durationMillis : null)
                                     .map(v -> jsonStatusResponse(mapped, encodeProgress, length, durationMillis, true, resolutions));
                         }
                         return Future.succeededFuture(jsonStatusResponse(mapped, encodeProgress, length, durationMillis, false, resolutions));
                     });
-        })
-        .onSuccess(body -> sendJson(ctx, OK_200, body))
-        .onFailure(err -> sendError(ctx, INTERNAL_SERVER_ERROR_500, err.getMessage()));
+        });
     }
 
     /** Bunny returns availableResolutions as a comma-separated string (e.g. "240p,360p,480p"),
@@ -320,14 +350,24 @@ public final class BunnyStreamRestService implements ApplicationModuleBooter {
             sendError(ctx, BAD_REQUEST_400, "missing scheduledItemId or guid");
             return;
         }
-        loadCredentials(sessionId).compose(creds -> {
+        abortUpload(sessionId, guid)
+        .onSuccess(v -> ctx.response().setStatusCode(NO_CONTENT_204).end())
+        .onFailure(err -> sendError(ctx, INTERNAL_SERVER_ERROR_500, err.getMessage()));
+    }
+
+    /**
+     * Deletes a video from the library — what the browser calls when an upload is cancelled.
+     *
+     * <p>Replies {@code {"ok":true}} where the route replies 204: a bus call carries a value, not a
+     * status. {@link AbortVideoUploadEndpoint} is where this is authorised.
+     */
+    static Future<String> abortUpload(long scheduledItemId, String guid) {
+        return loadCredentials(scheduledItemId).compose(creds -> {
             if (!creds.isComplete()) {
                 return Future.failedFuture(missingMessage(creds.missingFields()));
             }
             return BunnyStreamApiClient.deleteVideo(creds.libraryId, creds.streamApiKey, guid);
-        })
-        .onSuccess(v -> ctx.response().setStatusCode(NO_CONTENT_204).end())
-        .onFailure(err -> sendError(ctx, INTERNAL_SERVER_ERROR_500, err.getMessage()));
+        }).map(v -> DONE_JSON);
     }
 
     // ─── /rest/videos/library-info ─────────────────────────────────────────
@@ -348,17 +388,22 @@ public final class BunnyStreamRestService implements ApplicationModuleBooter {
             sendError(ctx, BAD_REQUEST_400, "missing eventId");
             return;
         }
-        loadCredentialsByEventId(eventId).onComplete(ar -> {
-            if (ar.failed()) {
-                sendError(ctx, INTERNAL_SERVER_ERROR_500, ar.cause().getMessage());
-                return;
-            }
-            BunnyCredentials creds = ar.result();
+        libraryInfo(eventId)
+                .onSuccess(body -> sendJson(ctx, OK_200, body))
+                .onFailure(err -> sendError(ctx, INTERNAL_SERVER_ERROR_500, err.getMessage()));
+    }
+
+    /**
+     * The event's Bunny library and its usage counters, for the Library Management tab's stats banner.
+     *
+     * <p>Succeeds whatever Bunny answers, as {@link #library} does and for the same reason.
+     * {@link LoadVideoLibraryInfoEndpoint} authorises it.
+     */
+    static Future<String> libraryInfo(long eventId) {
+        return loadCredentialsByEventId(eventId).compose(creds -> {
             List<String> missing = creds.missingFields();
-            if (!missing.isEmpty()) {
-                sendJson(ctx, OK_200, jsonLibraryMissing(missing));
-                return;
-            }
+            if (!missing.isEmpty())
+                return Future.succeededFuture(jsonLibraryMissing(missing));
             // The account-level API at api.bunny.net returns Name + the usage
             // counters (StorageUsage / TrafficUsage / VideoCount); the Stream API
             // at video.bunnycdn.com returns only library settings, so those counters
@@ -367,26 +412,26 @@ public final class BunnyStreamRestService implements ApplicationModuleBooter {
             // user-supplied key is itself a per-library Stream key — fetchJsonChecked
             // unifies HTTP 401 and HTTP-200-with-{ErrorKey} into a tagged failure
             // ("[getVideoLibrary|401] …"), so the .recover triggers in both cases.
-            BunnyStreamApiClient.getVideoLibrary(creds.libraryId, creds.apiKey)
+            return BunnyStreamApiClient.getVideoLibrary(creds.libraryId, creds.apiKey)
                     .recover(err -> {
                         Console.log("[BUNNY-STREAM] account API getVideoLibrary unavailable ("
                                 + err.getMessage() + "); falling back to Stream API getLibrary");
                         return BunnyStreamApiClient.getLibrary(creds.libraryId, creds.streamApiKey);
                     })
-                    .onSuccess(json -> {
+                    .map(json -> {
                         String name = json.getString("Name");
                         if (isBlank(name)) name = json.getString("name");
                         long storageBytes   = Numbers.longValue(json.get("StorageUsage"));
                         long bandwidthBytes = Numbers.longValue(json.get("TrafficUsage"));
                         int videoCount      = Numbers.intValue(json.get("VideoCount"));
-                        sendJson(ctx, OK_200, jsonLibraryInfoOk(
+                        return jsonLibraryInfoOk(
                                 creds.libraryId, creds.pullZoneId, name,
-                                storageBytes, bandwidthBytes, videoCount));
+                                storageBytes, bandwidthBytes, videoCount);
                     })
-                    .onFailure(err -> {
+                    .recover(err -> {
                         String msg = messageOf(err);
                         Console.log("[BUNNY-STREAM] library-info both endpoints failed: " + msg);
-                        sendJson(ctx, OK_200, jsonLibraryError(msg));
+                        return Future.succeededFuture(jsonLibraryError(msg));
                     });
         });
     }
@@ -411,15 +456,24 @@ public final class BunnyStreamRestService implements ApplicationModuleBooter {
         int page = clampPositive(parseInt(ctx.request().getParam("page")), 1);
         int perPage = clampRange(parseInt(ctx.request().getParam("perPage")),
                 DEFAULT_VIDEOS_PER_PAGE, 1, MAX_VIDEOS_PER_PAGE);
-        loadCredentialsByEventId(eventId).compose(creds -> {
+        libraryVideos(eventId, page, perPage)
+        .onSuccess(body -> sendJson(ctx, OK_200, body))
+        .onFailure(err -> sendError(ctx, INTERNAL_SERVER_ERROR_500, err.getMessage()));
+    }
+
+    /**
+     * One page of the event's Bunny library. {@link LoadVideoLibraryVideosEndpoint} authorises it.
+     */
+    static Future<String> libraryVideos(long eventId, int page, int perPage) {
+        int safePage = clampPositive(page, 1);
+        int safePerPage = clampRange(perPage, DEFAULT_VIDEOS_PER_PAGE, 1, MAX_VIDEOS_PER_PAGE);
+        return loadCredentialsByEventId(eventId).compose(creds -> {
             if (!creds.isComplete()) {
                 return Future.failedFuture(missingMessage(creds.missingFields()));
             }
-            return BunnyStreamApiClient.listVideos(creds.libraryId, creds.streamApiKey, page, perPage)
+            return BunnyStreamApiClient.listVideos(creds.libraryId, creds.streamApiKey, safePage, safePerPage)
                     .map(BunnyStreamRestService::jsonLibraryVideosResponse);
-        })
-        .onSuccess(body -> sendJson(ctx, OK_200, body))
-        .onFailure(err -> sendError(ctx, INTERNAL_SERVER_ERROR_500, err.getMessage()));
+        });
     }
 
     // ─── GET /rest/videos/library-video ────────────────────────────────────
@@ -436,7 +490,17 @@ public final class BunnyStreamRestService implements ApplicationModuleBooter {
             sendError(ctx, BAD_REQUEST_400, "missing eventId or guid");
             return;
         }
-        loadCredentialsByEventId(eventId).compose(creds -> {
+        libraryVideo(eventId, guid)
+        .onSuccess(body -> sendJson(ctx, OK_200, body))
+        .onFailure(err -> sendError(ctx, INTERNAL_SERVER_ERROR_500, err.getMessage()));
+    }
+
+    /**
+     * One video's metadata, for re-polling a single card. {@link LoadVideoLibraryVideoEndpoint}
+     * authorises it.
+     */
+    static Future<String> libraryVideo(long eventId, String guid) {
+        return loadCredentialsByEventId(eventId).compose(creds -> {
             if (!creds.isComplete()) {
                 return Future.failedFuture(missingMessage(creds.missingFields()));
             }
@@ -446,9 +510,7 @@ public final class BunnyStreamRestService implements ApplicationModuleBooter {
                         appendVideoJson(sb, json);
                         return sb.toString();
                     });
-        })
-        .onSuccess(body -> sendJson(ctx, OK_200, body))
-        .onFailure(err -> sendError(ctx, INTERNAL_SERVER_ERROR_500, err.getMessage()));
+        });
     }
 
     // ─── DELETE /rest/videos/library-video ─────────────────────────────────
@@ -472,14 +534,23 @@ public final class BunnyStreamRestService implements ApplicationModuleBooter {
             sendError(ctx, BAD_REQUEST_400, "missing eventId or guid");
             return;
         }
-        loadCredentialsByEventId(eventId).compose(creds -> {
+        deleteLibraryVideo(eventId, guid)
+        .onSuccess(v -> ctx.response().setStatusCode(NO_CONTENT_204).end())
+        .onFailure(err -> sendError(ctx, INTERNAL_SERVER_ERROR_500, messageOf(err)));
+    }
+
+    /**
+     * Deletes a video from the library. The Media row goes separately, over the bus, where the
+     * existing write authorisation and audit cover it. {@link DeleteVideoLibraryVideoEndpoint}
+     * authorises this half.
+     */
+    static Future<String> deleteLibraryVideo(long eventId, String guid) {
+        return loadCredentialsByEventId(eventId).compose(creds -> {
             if (!creds.isComplete()) {
                 return Future.failedFuture(missingMessage(creds.missingFields()));
             }
             return BunnyStreamApiClient.deleteVideo(creds.libraryId, creds.streamApiKey, guid);
-        })
-        .onSuccess(v -> ctx.response().setStatusCode(NO_CONTENT_204).end())
-        .onFailure(err -> sendError(ctx, INTERNAL_SERVER_ERROR_500, messageOf(err)));
+        }).map(v -> DONE_JSON);
     }
 
     // ─── GET /rest/videos/library-video-download ───────────────────────────
@@ -503,7 +574,17 @@ public final class BunnyStreamRestService implements ApplicationModuleBooter {
             sendError(ctx, BAD_REQUEST_400, "missing eventId or guid");
             return;
         }
-        loadCredentialsByEventId(eventId).compose(creds -> {
+        videoDownloadUrl(eventId, guid)
+        .onSuccess(body -> sendJson(ctx, OK_200, body))
+        .onFailure(err -> sendError(ctx, INTERNAL_SERVER_ERROR_500, err.getMessage()));
+    }
+
+    /**
+     * The highest-quality MP4 address for a video, which the browser then fetches from the pull zone
+     * itself. {@link LoadVideoDownloadUrlEndpoint} authorises it.
+     */
+    static Future<String> videoDownloadUrl(long eventId, String guid) {
+        return loadCredentialsByEventId(eventId).compose(creds -> {
             if (!creds.isComplete()) {
                 return Future.failedFuture(missingMessage(creds.missingFields()));
             }
@@ -522,9 +603,7 @@ public final class BunnyStreamRestService implements ApplicationModuleBooter {
                                 + guid + "/play_" + height + "p.mp4";
                         return jsonDownloadResponse(url, filename, height + "p");
                     });
-        })
-        .onSuccess(body -> sendJson(ctx, OK_200, body))
-        .onFailure(err -> sendError(ctx, INTERNAL_SERVER_ERROR_500, err.getMessage()));
+        });
     }
 
     // ─── GET /rest/videos/library-billing ──────────────────────────────────
@@ -556,7 +635,25 @@ public final class BunnyStreamRestService implements ApplicationModuleBooter {
             sendError(ctx, BAD_REQUEST_400, "missing eventId");
             return;
         }
-        EntityStore.create().<Event>executeQuery(
+        libraryBilling(eventId)
+                .onSuccess(body -> sendJson(ctx, OK_200, body))
+                .onFailure(err -> sendError(ctx, INTERNAL_SERVER_ERROR_500, err.getMessage()));
+    }
+
+    /**
+     * Prorated storage and cumulative bandwidth for the event's Bunny library over its watching period.
+     *
+     * <p>The work, with no {@link RoutingContext} in it, so the same method answers the HTTP route above
+     * and {@link LoadVideoLibraryBillingEndpoint} on the bus. The route is the one with no caller: it is kept only
+     * until every back office has moved to the endpoint, and goes in the release after that
+     * ({@code docs/security/bunny-media-route-entitlement.md}).
+     *
+     * <p>Failures keep their upstream message here. The HTTP route has always returned it, and the bus
+     * endpoint does not: {@link BunnyVideoBus#withPublicErrors} replaces it with a code on the way out,
+     * because a Bunny message can carry the library id and part of a key.
+     */
+    static Future<String> libraryBilling(long eventId) {
+        return EntityStore.create().<Event>executeQuery(
                         "select id, startDate, vodExpirationDate, vodBunnyLibraryId," +
                                 " vodBunnyPullZoneId, organization.bunnyApiKey" +
                                 " from Event where id=$1",
@@ -620,10 +717,10 @@ public final class BunnyStreamRestService implements ApplicationModuleBooter {
                                     return jsonLibraryBillingOk(fromIso, toIso, storageGbMonths, bandwidthBytes);
                                 });
                             });
-                })
-                .onSuccess(body -> sendJson(ctx, OK_200, body))
-                .onFailure(err -> sendError(ctx, INTERNAL_SERVER_ERROR_500, err.getMessage()));
+                });
     }
+
+    /** What an operation with nothing to report answers on the bus, where 204 has no equivalent. */
 
     /** Average hours per month used for proration ({@code 365 × 24 / 12}).
      *  Bunny bills storage by the hour internally and quotes it at "$X/GB-month",
