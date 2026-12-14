@@ -8,6 +8,7 @@ import dev.webfx.platform.console.Console;
 import dev.webfx.platform.util.Numbers;
 import dev.webfx.platform.util.http.HttpResponseStatus;
 import dev.webfx.platform.util.vertx.VertxInstance;
+import dev.webfx.platform.util.Booleans;
 import dev.webfx.stack.orm.entity.EntityStore;
 import dev.webfx.stack.orm.entity.UpdateStore;
 import dev.webfx.stack.session.state.SystemUserId;
@@ -225,14 +226,15 @@ public final class PayPalRestApiJob implements ApplicationJob {
         Object paymentPk             = Numbers.toShortestNumber(moneyTransferId);
         final String finalReactCancelUrl = reactCancelUrl;
 
-        PAYPAL_HISTORY_USER_ID.callAndReturn(() ->
-            PaymentService.updatePaymentStatus(
-                UpdatePaymentStatusArgument.createCancelStatusArgument(paymentPk, true))
-        ).onComplete(ar -> {
-            if (ar.failed())
-                Console.error(logPrefix + "Error cancelling payment " + paymentPk, ar.cause());
-            redirectTo(ctx, finalReactCancelUrl);
-        });
+        refuseCancelOfSuccessfulPayment(paymentPk, logPrefix)
+            .compose(ignored -> PAYPAL_HISTORY_USER_ID.callAndReturn(() ->
+                PaymentService.updatePaymentStatus(
+                    UpdatePaymentStatusArgument.createCancelStatusArgument(paymentPk, true)))
+            ).onComplete(ar -> {
+                if (ar.failed())
+                    Console.error(logPrefix + "Error cancelling payment " + paymentPk, ar.cause());
+                redirectTo(ctx, finalReactCancelUrl);
+            });
     }
 
     private static void redirectTo(RoutingContext ctx, String url) {
@@ -470,6 +472,56 @@ public final class PayPalRestApiJob implements ApplicationJob {
                 .onSuccess(v -> Console.log(logPrefix + "✅  Updated status=" + gatewayStatus + " for payment " + paymentPk))
                 .onFailure(e -> Console.error(logPrefix + "⛔️  Failed to update status=" + gatewayStatus + " for payment " + paymentPk, e))
         );
+    }
+
+    /**
+     * Refuses to cancel a payment that already succeeded, before anything is written.
+     *
+     * <p>{@code updatePaymentStatusImpl} already holds this rule, and its javadoc states the
+     * principle it rests on: <em>"Gateways and the server's own jobs pass false -- a gateway
+     * reporting a reversal is entitled to change a recorded outcome; a client is not."</em> That is
+     * right. The defect was that this route was counted on the gateway's side of it. It is not
+     * PayPal speaking: it is the payer's browser following a redirect to a public URL with a
+     * sequential money_transfer id in its path, which anyone can call with any id and any HTTP verb.
+     * So it was handed a gateway's entitlement to overwrite a recorded success, and
+     * {@code setSuccessful(false)} ran unconditionally -- the prior value was not even loaded,
+     * because {@code fieldsToLoad} only gains {@code successful} when the caller is a client or the
+     * outcome is unknown, and a cancel is neither.
+     *
+     * <p>The guard is here, at the HTTP boundary, rather than reached by passing
+     * {@code clientCancellation = true} down the SPI. Those are not the same change.
+     * {@code PaymentServiceProvider} has a second implementor, {@code RemotePaymentServiceProvider},
+     * which is the client-side one backed by the bus -- so a "cancel as a client" method on that
+     * interface would create a new client-callable way to cancel a payment, in order to fix a
+     * client-reachable cancel. The rule belongs at each trust boundary that needs it:
+     * {@code :839} guards the bus, this guards the redirect.
+     *
+     * <p>An abandonment is untouched. A payer closing the PayPal window leaves a transfer that is
+     * not successful, so this returns succeeded and the recording that follows is exactly what it
+     * was before -- same flags, same history comment. Only an already-successful transfer is
+     * refused, matching {@code :839} exactly, including an authorised one (pending and successful),
+     * since that also has {@code successful} true.
+     *
+     * <p>An id that matches no transfer is refused rather than passed through: not being able to
+     * check whether a payment is already paid is not a reason to go ahead and unpay it.
+     */
+    private static Future<Void> refuseCancelOfSuccessfulPayment(Object paymentPk, String logPrefix) {
+        return EntityStore.create()
+            .<MoneyTransfer>executeQuery("select successful from MoneyTransfer where id=$1", paymentPk)
+            .compose(transfers -> {
+                if (transfers.isEmpty()) {
+                    Console.log("\uD83D\uDEE1 REFUSED a payment cancel: no payment " + paymentPk + " to cancel");
+                    return Future.failedFuture("[PaymentNotFoundError] No payment " + paymentPk);
+                }
+                if (Booleans.isTrue(transfers.get(0).isSuccessful())) {
+                    // Ids only: this reaches a log no erasure routine rewrites.
+                    Console.log("\uD83D\uDEE1 REFUSED a payment cancel: payment " + paymentPk
+                        + " is already successful, and this route is a browser redirect, not PayPal");
+                    return Future.failedFuture("[PaymentAlreadySuccessfulError] Payment " + paymentPk
+                        + " has already succeeded and cannot be cancelled");
+                }
+                return Future.succeededFuture();
+            });
     }
 
     /**
