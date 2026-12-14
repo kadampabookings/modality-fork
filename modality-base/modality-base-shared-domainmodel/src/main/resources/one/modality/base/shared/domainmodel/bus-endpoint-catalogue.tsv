@@ -60,6 +60,22 @@
 # each summary, and the endpoint's own MonitorAccess guard is what enforces it -- which also fails
 # closed: with no guard registered it refuses everybody.
 #
+# AND A CORRECTION THE SAME DAY, worth keeping because of how it was nearly missed.
+# service/submit/executeSubmit was first declared 'fo', on the strength of its front-office call sites:
+# every useChangeSet / executeSubmit site under kbs3-react frontoffice/src is behind a signed-in member.
+# That measurement was scoped to the wrong place. Two of the writers live in shared/src, not in a feature
+# -- use-error-reporter.ts and push-notifications/use-push-subscription.ts -- and both run with no session:
+# ErrorWritePolicy.judge admits an INSERT naming nobody when the caller has no person at all, and
+# PushSubscriptionWritePolicy never consults the caller for a subscription INSERT and admits a recipient
+# that names no person, address or booking BEFORE it asks whether anybody is signed in. Both are
+# deliberate, and the Error one was measured in the production write census from anonymous callers. So the
+# row is 'public'.
+#
+# THE GENERAL LESSON, for the next generic endpoint. On an address that carries a whole language rather
+# than one operation, the audience is decided by the NARROWEST legitimate caller that must pass through
+# it, which is not visible from the address and usually not from the obvious call sites either. Find it by
+# asking what the per-entity rules admit, not by reading the clients.
+#
 # A NOTE ON READING THE AUDIENCE COLUMN. The tiers NEST, as they do in domain-class-visibility.tsv: a
 # row says the LOWEST kind of caller the operation is meant to admit, so 'g' admits a guest, a member
 # and the back office. 'public' therefore means a successful call needs no session at all -- for most
@@ -188,5 +204,5 @@ service/querypush/getMonitorInfo	bo	read	The query-push monitoring snapshot - co
 service/querypush/getSqlAnalyzeResult	bo	read	Collects the plan captured for an armed SQL statement, removing it as it is returned. Platform super administrators with a second factor (MonitorAccess). Takes the statement.
 service/querypush/resetSqlAnalyze	bo	read	Clears what analyze has armed and captured; nothing stored changes. Platform super administrators with a second factor (MonitorAccess). The argument is ignored.
 service/querypush/resetSqlMonitor	bo	read	Resets the in-memory SQL monitor counters behind /monitor; nothing stored changes. Platform super administrators with a second factor (MonitorAccess). The argument is ignored.
-service/submit/executeSubmit	fo	write	One client DQL write - the generic write path, beside the booking-specific submitDocumentChanges. ClientSubmitGuard refuses a raw statement the application has not named, a denied column (password hashes, sign-in usernames, the disabled flag) and a write the application's WritePolicy rejects; WHOSE rows a caller may change is the authorizer's question and not this endpoint's. The floor is a signed-in caller because members' own pages write through it (support chat, adding an attendee, livestream support), as do the back office and the CLI. Takes a SubmitArgument.
-service/submit/executeSubmitBatch	fo	write	The same write as executeSubmit for a batch in one transaction, every statement checked before any of it runs. A transaction preamble carrying no statement is let through; the server supplies the real one. Takes a Batch of SubmitArgument.
+service/submit/executeSubmit	public	write	One client DQL write - the generic write path, beside the booking-specific submitDocumentChanges. ClientSubmitGuard refuses a raw statement the application has not named and a denied column (password hashes, sign-in usernames, the disabled flag), then hands the parsed write to the per-entity rules, which are what actually constrain it: FrontOfficeTablesWritePolicy says which tables a caller without a verified back-office token may write at all, and every table on that list has a row rule of its own. PUBLIC because a caller with NO SESSION legitimately writes here, and that is the design: an Error report naming nobody (ErrorWritePolicy - a crash must reach somebody for the callers least able to report it otherwise, and the production census saw that insert from anonymous callers), a PushSubscription row, and a PushSubscriptionRecipient naming no person, address or booking. The guard says of itself that it is not write authorisation. Takes a SubmitArgument.
+service/submit/executeSubmitBatch	public	write	The same write as executeSubmit for a batch in one transaction, every statement checked before any of it runs, so one refused statement refuses the whole of it. A transaction preamble carrying no statement is let through; the server supplies the real one. Public for the same reason executeSubmit is. Takes a Batch of SubmitArgument.
