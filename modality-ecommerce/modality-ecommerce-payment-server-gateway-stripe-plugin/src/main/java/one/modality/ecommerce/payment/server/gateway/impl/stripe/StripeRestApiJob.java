@@ -26,6 +26,8 @@ import one.modality.ecommerce.payment.PaymentStatus;
 import one.modality.ecommerce.payment.UpdatePaymentStatusArgument;
 import one.modality.ecommerce.payment.server.gateway.GatewayCompletePaymentResult;
 import one.modality.ecommerce.payment.server.gateway.impl.util.RestApiOneTimeHtmlResponsesCache;
+import one.modality.ecommerce.payment.server.gateway.impl.util.WebhookPayloadLog;
+import one.modality.ecommerce.payment.server.gateway.impl.util.WebhookVerificationOutcome;
 import dev.webfx.stack.orm.entity.EntityStore;
 import dev.webfx.stack.session.state.SystemUserId;
 
@@ -159,7 +161,9 @@ public final class StripeRestApiJob implements ApplicationJob {
 
     private void handleWebhook(String textPayload, String sigHeader, RoutingContext ctx, boolean live) {
         String logPrefix = "[Stripe] " + (live ? "Live" : "Sandbox") + " webhook - ";
-        Console.log(logPrefix + "Called with payload = " + textPayload);
+        // The body is a card payment record: payer name, email, billing address, card last four.
+        // CloudWatch is reached by no erasure routine, so only its shape is logged. See WebhookPayloadLog.
+        Console.log(logPrefix + "Called with payload: " + WebhookPayloadLog.describe(textPayload));
 
         // Parse the payload (untrusted) just enough to identify the linked payment.
         // The authoritative status will be re-fetched from Stripe's API below.
@@ -169,6 +173,7 @@ public final class StripeRestApiJob implements ApplicationJob {
             respond(ctx, HttpResponseStatus.BAD_REQUEST_400);
             return;
         }
+        String eventId = payload.getString("id");
         String eventType = payload.getString("type");
         if (!isHandledEventType(eventType)) {
             Console.log(logPrefix + "Ignoring event type: " + eventType);
@@ -183,7 +188,7 @@ public final class StripeRestApiJob implements ApplicationJob {
             return;
         }
 
-        processWebhook(target, textPayload, sigHeader, live, logPrefix)
+        processWebhook(target, eventId, eventType, textPayload, sigHeader, live, logPrefix)
             .onSuccess(v -> respond(ctx, HttpResponseStatus.OK_200))
             .onFailure(ex -> {
                 if (ex.getMessage() != null && ex.getMessage().contains("Could not find MoneyTransfer")) {
@@ -211,7 +216,33 @@ public final class StripeRestApiJob implements ApplicationJob {
      * parameters needed for signature verification + Stripe API access, then re-fetches the
      * PaymentIntent from Stripe and updates the local payment status accordingly.
      */
-    private static Future<Void> processWebhook(WebhookTarget target, String textPayload, String sigHeader, boolean live, String logPrefix) {
+    /**
+     * One line per delivery saying whether the signature was checked and what it said.
+     *
+     * <p>It exists because the success path was silent: a verified delivery logged nothing, so
+     * "did Stripe verify this?" could only be answered by reasoning about which WARN lines were
+     * ABSENT. An audit that depends on noticing an absence is not an audit.
+     *
+     * <p>Format deliberately matches Square and PayPal ({@code verify - result=...}), so one log
+     * query spans all three gateways. Two differences are real rather than oversights: Stripe can
+     * name the payment, because unlike the other two it verifies AFTER locating the MoneyTransfer;
+     * and it cannot name the source address, because the RoutingContext is not on this path. That
+     * costs the (result, source) pair Square relies on to tell a wrong key from a forgery — for
+     * Stripe, a wrong key shows instead as MISMATCH on every delivery of a mode from a sharp start.
+     */
+    private static void logVerification(WebhookVerificationOutcome outcome, String eventId, String eventType,
+                                        MoneyTransfer payment, boolean live) {
+        Object paymentPk = payment == null ? null : payment.getPrimaryKey(); // Object local: see the note at updatePaymentStatus
+        String line = "[Stripe] " + (live ? "Live" : "Sandbox") + " webhook verify - result=" + outcome
+            + " event=" + eventId + " type=" + eventType + " payment=" + paymentPk;
+        if (outcome.isVerified())
+            Console.log(line);
+        else
+            Console.warn(line);
+    }
+
+    private static Future<Void> processWebhook(WebhookTarget target, String eventId, String eventType,
+                                               String textPayload, String sigHeader, boolean live, String logPrefix) {
         // Step 1: locate the MoneyTransfer in our DB.
         return locateMoneyTransfer(target, logPrefix)
             // Step 2: load the account's api_secret_key (and webhook_secret if present).
@@ -223,12 +254,20 @@ public final class StripeRestApiJob implements ApplicationJob {
                         try {
                             Webhook.constructEvent(textPayload, sigHeader, accountParams.webhookSecret());
                         } catch (SignatureVerificationException ex) {
+                            // constructEvent raises the same exception for a wrong signature and for a
+                            // body outside its 300s tolerance; only the message separates them.
+                            boolean stale = ex.getMessage() != null && ex.getMessage().contains("tolerance");
+                            logVerification(stale ? WebhookVerificationOutcome.STALE : WebhookVerificationOutcome.MISMATCH,
+                                eventId, eventType, located.payment(), live);
                             return Future.failedFuture(logPrefix + "Signature verification failed: " + ex.getMessage());
                         }
+                        logVerification(WebhookVerificationOutcome.VERIFIED, eventId, eventType, located.payment(), live);
                     } else if (ENFORCING) {
+                        logVerification(WebhookVerificationOutcome.NOT_CONFIGURED, eventId, eventType, located.payment(), live);
                         return Future.failedFuture(logPrefix + "⛔️  Refusing: no webhook_secret is configured for this account, "
                             + "so this delivery cannot be authenticated at all");
                     } else {
+                        logVerification(WebhookVerificationOutcome.NOT_CONFIGURED, eventId, eventType, located.payment(), live);
                         Console.warn(logPrefix + "⚠️  No webhook_secret configured — the signature is NOT being verified (observing). "
                             + "This delivery is accepted on the strength of the binding check alone.");
                     }

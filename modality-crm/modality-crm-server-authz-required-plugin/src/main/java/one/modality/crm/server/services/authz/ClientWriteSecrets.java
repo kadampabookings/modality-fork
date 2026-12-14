@@ -63,13 +63,14 @@ import java.util.Set;
  * belt-and-braces: they are what the claim and the invitation depend on, and if somebody ever reopens the
  * table for one legitimate field they should not silently reopen those. {@code backoffice} is NOT here and
  * never was on this table — the super-admin toggle writes it on {@code frontend_account}, governed by its own
- * rule in {@link ProtectedEntityWritesJob}, still observe-only.
+ * rule in {@link ProtectedEntityWritesJob} (ManageBackofficeAccess), enforced since FrontendAccount joined its
+ * ENFORCED_ENTITIES on 2026-10-23.
  *
- * <p>Enforced on every client write regardless of the observe-only switch in {@link ProtectedEntityWritesJob}:
- * that switch protects legitimate screens from a rule nobody has watched yet, and none exists here. Checked
- * against both apps before being listed: the React apps write only {@code lang} (a member's language) and
- * {@code backoffice} (a super admin's toggle, governed by its own rule) on this table, and create accounts through
- * the server. The legacy JavaFX sign-up form did write a username and password, and is no longer used.
+ * <p>Enforced on every client write regardless of the per-entity switch in {@link ProtectedEntityWritesJob}: that
+ * switch protects legitimate screens from a rule nobody has watched yet, and none exists here. On frontend_account
+ * the clients write only {@code backoffice} (the customers page's toggle, React and legacy, governed by its own
+ * rule) and {@code lang} (the legacy JavaFX front office only; checked 2026-12-11), and create accounts through the
+ * server. The legacy JavaFX sign-up form did write a username and password, and is no longer used.
  *
  * @author Claude Code
  */
@@ -222,6 +223,25 @@ final class ClientWriteSecrets {
         // "kbsSmtpMailAccount" is a mail_account reference; the legacy Java UI only reads it; MailTransmitter reads it
         // server-side). SMTP accounts are set by hand-run SQL. Any refusal is an attempt.
         denyTable("smtp_account");
+        // Videos, published by the server alone (decided 2026-12-12). VideosImportJob inserts them when it imports the
+        // news, server-side, where this list is never consulted; no client writes one (React and the legacy Java UI
+        // only read). Writable, any back-office client could set Video.public and publish a video to anyone, as the
+        // write sweep showed. Any refusal is an attempt.
+        denyTable("video");
+        // Deprecated in KBS3 (decided 2026-12-12): asking a site's bookers for their passport starts collecting a
+        // government identity document, and no KBS3 screen reads or offers it. The field stays in the domain model,
+        // which is generated from KBS2, so it is closed here instead: no client sets it, and a decision to collect
+        // passports again is a deliberate database change, not a switch any back-office client can flip. The one
+        // client writer, the legacy recurring-events "add site", wrote the column's default (false) and no longer does.
+        denyColumn("site", "asks_for_passport");
+        // The account change log (decided 2026-12-12, flagged four times by the write sweep). person_account_move records
+        // every move of a person between accounts and whether they owned the one they left — the trail a support or
+        // data-protection question about "why can this account see that person" is answered from. A trigger on person
+        // (V0063) writes it; the person merge and anonymisation rewrite it server-side, where this list is never
+        // consulted. No client writes it: the back office's customer history only READS it. Writable, any back-office
+        // client could add, rewrite or delete entries. Closed outright, as History's update and delete are
+        // (RecordKeepingWritePolicy). Any refusal is an attempt.
+        denyTable("person_account_move");
         // What letters are FILLED IN with (security review, 2026-11-25). bracket_pattern.replacement and .condition are
         // SQL: interpret_brackets EXECUTEs `select (<replacement>) from document d where ... and (<condition>)` as the
         // application's database role, for every letter every centre sends, and since the back office's letter preview

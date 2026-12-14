@@ -379,7 +379,7 @@ public final class WebPaymentForm {
 
     private Future<CancelPaymentResult> cancelPayment(boolean explicitUserCancellation) {
         paymentCancelled = true;
-        return PaymentService.cancelPayment(new CancelPaymentArgument(result.paymentPrimaryKey(), explicitUserCancellation, null, null))
+        return PaymentService.cancelPayment(new CancelPaymentArgument(result.paymentPrimaryKey(), explicitUserCancellation, null, null, result.resumeToken()))
             .onComplete(ar -> allowUserInteraction());
     }
 
@@ -442,7 +442,7 @@ public final class WebPaymentForm {
         logDebug("onGatewayPaymentVerificationSuccess called (gatewayCompletePaymentPayload = " + gatewayCompletePaymentPayload + ")");
         paymentCompleted = true;
         showVerificationSuccessOverlay();
-        PaymentService.completePayment(new CompletePaymentArgument(result.paymentPrimaryKey(), result.isLive(), result.gatewayName(), gatewayCompletePaymentPayload))
+        PaymentService.completePayment(new CompletePaymentArgument(result.paymentPrimaryKey(), result.isLive(), result.gatewayName(), gatewayCompletePaymentPayload, result.resumeToken()))
             .onFailure(e -> onModalityCompletePaymentFailure(e.getMessage()))
             .onSuccess(this::onModalityCompletePaymentSuccess);
     }

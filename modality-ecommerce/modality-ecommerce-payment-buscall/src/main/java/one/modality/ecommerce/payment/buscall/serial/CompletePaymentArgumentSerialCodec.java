@@ -16,6 +16,7 @@ public final class CompletePaymentArgumentSerialCodec extends SerialCodecBase<Co
     private static final String LIVE_KEY = "live";
     private static final String GATEWAY_NAME_KEY = "gatewayName";
     private static final String GATEWAY_PAYLOAD_KEY = "payload";
+    private static final String PAYMENT_TOKEN_KEY = "token";
 
     public CompletePaymentArgumentSerialCodec() {
         super(CompletePaymentArgument.class, CODEC_ID);
@@ -27,6 +28,7 @@ public final class CompletePaymentArgumentSerialCodec extends SerialCodecBase<Co
         encodeBoolean(serial, LIVE_KEY,                arg.isLive());
         encodeString( serial, GATEWAY_NAME_KEY,        arg.gatewayName());
         encodeString( serial, GATEWAY_PAYLOAD_KEY,     arg.gatewayCompletePaymentPayload());
+        encodeString( serial, PAYMENT_TOKEN_KEY,       arg.paymentToken());
     }
 
     @Override
@@ -35,7 +37,8 @@ public final class CompletePaymentArgumentSerialCodec extends SerialCodecBase<Co
                 decodeObject( serial, PAYMENT_PRIMARY_KEY_KEY),
                 decodeBooleanSafe(serial, LIVE_KEY),
                 decodeString( serial, GATEWAY_NAME_KEY),
-                decodeString( serial, GATEWAY_PAYLOAD_KEY)
+                decodeString( serial, GATEWAY_PAYLOAD_KEY),
+                decodeString( serial, PAYMENT_TOKEN_KEY) // absent from a client that predates it: null
         );
     }
 }
