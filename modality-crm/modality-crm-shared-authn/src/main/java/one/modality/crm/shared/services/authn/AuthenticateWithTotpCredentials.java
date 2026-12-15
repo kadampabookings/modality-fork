@@ -19,4 +19,15 @@ package one.modality.crm.shared.services.authn;
  * @author Claude Code
  */
 public record AuthenticateWithTotpCredentials(String code) {
+
+    /**
+     * Redacted, for the same reason the username/password credential redacts: a record's generated
+     * toString() prints every component, so the code would ride into any message, log or error that
+     * stringifies this object. A six-digit code is short-lived and single-use - the replay guard sees
+     * to that - which makes it a weak secret, not a non-secret, and nothing here needs it printed.
+     */
+    @Override
+    public String toString() {
+        return "AuthenticateWithTotpCredentials[code=***]";
+    }
 }
