@@ -9,7 +9,9 @@ import one.modality.crm.server.authn.gateway.shared.PlatformSuperAdminAccess;
 import java.util.function.Supplier;
 
 /**
- * Who may reach the /monitor addresses: a platform super administrator with a second factor.
+ * Who may reach the /monitor addresses: a platform super administrator with a second factor — and, for the
+ * two addresses that only read the HTTP route table, a platform super administrator on any back-office
+ * session ({@link #whenReadOnly}).
  *
  * <h3>Why that audience</h3>
  *
@@ -68,5 +70,32 @@ final class MonitorAccessPolicy implements MonitorAccess.Guard {
         }
         return PlatformSuperAdminAccess.whenPlatformSuperAdminWithFactor(LOG_PREFIX, operation,
                                                                          caller -> work.get());
+    }
+
+    /**
+     * {@inheritDoc}
+     *
+     * <p>A platform super administrator on a back-office session, and NEITHER of the two other things
+     * {@link #when} asks. Both are left out for a reason, and the second is not a matter of taste.
+     *
+     * <p><b>No read-only refusal</b>, because the reason for it above does not reach here: these addresses
+     * change nothing, so there is no state change slipping past the submit layer. And their purpose is the
+     * command-line tool, whose device-login session is a restricted principal by construction — refusing
+     * restricted callers would refuse the one caller this door exists for.
+     *
+     * <p><b>No second factor, and it must stay that way.</b> A device-login session never carries one: its
+     * methods are the device approval alone, never the approver's. Asked for a factor it would not be
+     * refused outright — it would fall to the BOOTSTRAP standing, which admits a session with no factor for
+     * as long as NO super administrator holds an approved one. That is true on staging and false on
+     * production. So a door that kept the factor check would pass every staging run and refuse every call
+     * in production, and nothing on staging would say so. {@code whenPlatformSuperAdmin} does not consult the
+     * standing at all, and {@code MonitorDoorCheck} holds this method to that.
+     *
+     * <p>A support view is still refused ({@link PlatformSuperAdminAccess} asks it first), and every other
+     * refusal is still {@link RouteAccessGuard}'s one sentence.
+     */
+    @Override
+    public <T> Future<T> whenReadOnly(String operation, Supplier<Future<T>> work) {
+        return PlatformSuperAdminAccess.whenPlatformSuperAdmin(LOG_PREFIX, operation, caller -> work.get());
     }
 }
