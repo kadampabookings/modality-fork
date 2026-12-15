@@ -14,9 +14,9 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Check for {@link PushSubscriptionWritePolicy}: every write use-push-subscription.ts sends passes for its own caller
+ * Check for {@link PushSubscriptionWritePolicy}: a new device and its recipient in one batch pass for their own caller
  * (a member, a member subscribing to a family member's booking, a guest), and the same writes naming somebody else's
- * address, person or booking, or redirecting a device, are refused. Also {@link CallerLabel}: a guest's address never
+ * address, person or booking, or any device already registered, are refused. Also {@link CallerLabel}: a guest's address never
  * reaches a log line.
  *
  * <p>No test framework: runs from main() and exits non-zero on failure, following ChatWritePolicyCheck.
@@ -96,7 +96,13 @@ public class PushSubscriptionWritePolicyCheck {
     static WriteRequest recipient(Object... pairs) {
         Map<String, Object> v = values("subscription", new GeneratedKeyReference(0), "context", "booking");
         v.putAll(values(pairs));
-        return insert("PushSubscriptionRecipient", v);
+        return insert("PushSubscriptionRecipient", v).withBatchWrites(batch("PushSubscription"));
+    }
+
+    /** A batch whose statement 0 inserts this entity, and whose statement 1 updates a device. */
+    static WriteRequest[] batch(String inserted) {
+        return new WriteRequest[] { insert(inserted, values("endpoint", "https://push/x")),
+            update("PushSubscription", 9, values("lang", "fr")) };
     }
 
     public static void main(String[] args) {
@@ -108,12 +114,26 @@ public class PushSubscriptionWritePolicyCheck {
         System.out.println("a device, as use-push-subscription.ts writes it:");
         passes("a new subscription", judge(insert("PushSubscription", values("endpoint", "https://push/x", "p256dhKey", "k",
             "authKey", "a", "lang", "en", "userAgent", "ua", "lastSeenAt", "t", "vapidPublicKey", "v")), NOBODY));
-        passes("its keys and facts refreshed", judge(update("PushSubscription", 9, values("p256dhKey", "k", "authKey", "a",
-            "lang", "fr", "timezone", "Europe/London", "displayMode", "standalone", "appTimestamp", "1", "userAgent", "ua",
-            "lastSeenAt", "t", "vapidPublicKey", "v")), MEMBER));
-        refused("its endpoint rewritten (redirecting someone's notifications)",
+        refused("a new one with its id chosen", judge(insert("PushSubscription", values("id", 9, "endpoint", "https://push/x")), MEMBER));
+
+        System.out.println("a device already registered, named by its sequential id:");
+        refused("its keys overwritten (silences it)", judge(update("PushSubscription", 9, values("p256dhKey", "k", "authKey", "a",
+            "lastSeenAt", "t")), MEMBER));
+        refused("its endpoint rewritten (redirects its notifications)",
             judge(update("PushSubscription", 9, values("endpoint", "https://attacker/x", "p256dhKey", "k")), NOBODY));
-        passes("a device removing itself", judge(delete("PushSubscription", 9), MEMBER));
+        refused("deleted", judge(delete("PushSubscription", 9), MEMBER));
+        refused("a recipient attached to it", judge(recipient("subscription", 9, "person", ME, "email", "me@x"), MEMBER));
+        refused("a recipient with no identity attached to it, signed out",
+            judge(recipient("subscription", 9, "context", "event", "event", 7), NOBODY));
+        refused("a recipient whose device is an expression",
+            judge(recipient("subscription", ProtectedEntityWriteRegistry.UNRESOLVED_VALUE, "person", ME), MEMBER));
+        refused("a recipient naming no device", judge(insert("PushSubscriptionRecipient", values("context", "event", "event", 7)), MEMBER));
+        refused("a reference to another table's new row (its id could be a device's)",
+            judge(recipient("person", ME).withBatchWrites(batch("Error")), MEMBER));
+        refused("a reference to a statement that inserts no device",
+            judge(recipient("subscription", new GeneratedKeyReference(5), "person", ME), MEMBER));
+        refused("a reference outside any batch", judge(recipient("person", ME).withBatchWrites(null), MEMBER));
+        check("the back office may", PushSubscriptionWritePolicy.judge(delete("PushSubscription", 9), true, MEMBER, LOOKUP).result() == null);
 
         System.out.println("a member subscribing:");
         passes("to their own booking, with their own address", judge(recipient("person", ME, "email", "me@x", "document", 501), MEMBER));
