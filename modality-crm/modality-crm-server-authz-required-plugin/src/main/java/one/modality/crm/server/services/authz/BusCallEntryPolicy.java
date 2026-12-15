@@ -8,6 +8,9 @@ import one.modality.base.shared.services.domainmodel.BusEndpointCatalogue;
 import one.modality.base.shared.services.domainmodel.DomainClassVisibility;
 import one.modality.crm.shared.services.authn.ModalityGuestPrincipal;
 
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -118,45 +121,76 @@ public final class BusCallEntryPolicy implements BusEntryGuard.Checker {
     public String refusalReason(String targetAddress) {
         if (!judged())
             return null;
-
-        // A call naming NO address. BusCallArgument's codec defaults a missing targetAddress to null, so any
-        // malformed payload arrives here with one, and everything below used to take it: entryOf(null) is a
-        // tolerated map lookup, and the undeclared sampler then put it into a ConcurrentHashMap-backed set,
-        // which forbids nulls and throws. The dispatch catches a throwing checker and REFUSES — so this
-        // observing policy refused calls, which is the one thing the stage promises it cannot do, and wrote an
-        // undeduped stack trace per call while doing it. Handled here, before anything can be surprised by it.
-        if (targetAddress == null) {
-            report("(none)", callerRank(), ENFORCING ? "REFUSED" : "WOULD REFUSE", "the call names no address");
-            return ENFORCING ? BusEntryGuard.REFUSED : null;
-        }
-
-        BusEndpointCatalogue.Entry entry = BusEndpointCatalogue.entryOf(targetAddress);
-        if (entry == null) {
-            undeclared(targetAddress);
-            return null;
-        }
-
         int callerRank = callerRank();
-        if (requiredRank(entry.audience()) < 0) {
-            // A word this ladder does not know. The catalogue's CI check keeps the vocabulary closed, so this is
-            // reachable only by a row that got past it — and an unparseable declaration is not a licence. While
-            // observing it is reported and admitted like everything else; once ENFORCING it refuses, whatever
-            // ENFORCED_AUDIENCES says, because a set of audiences cannot name a word nobody has defined.
-            report(targetAddress, callerRank, ENFORCING ? "REFUSED" : "UNKNOWN AUDIENCE",
-                   "declared '" + entry.audience() + "', which this ladder does not know");
-            return ENFORCING ? BusEntryGuard.REFUSED : null;
+        Decision decision = decide(targetAddress, callerRank);
+        switch (decision.outcome) {
+            case NO_ADDRESS:
+                // BusCallArgument's codec defaults a missing targetAddress to null, so any malformed payload
+                // arrives here with one. It used to fall through to the undeclared sampler, whose
+                // ConcurrentHashMap-backed set forbids nulls and throws; the dispatch catches a throwing checker
+                // and REFUSES — so this observing policy refused calls, the one thing the stage promises it
+                // cannot do. It has its own outcome so that nothing below can be surprised by it.
+                report("(none)", callerRank, decision.refusedNow ? "REFUSED" : "WOULD REFUSE", "the call names no address");
+                break;
+            case UNDECLARED:
+                undeclared(targetAddress);
+                break;
+            case UNKNOWN_AUDIENCE:
+                // A word this ladder does not know. The catalogue's CI check keeps the vocabulary closed, so this
+                // is reachable only by a row that got past it — and an unparseable declaration is not a licence.
+                report(targetAddress, callerRank, decision.refusedNow ? "REFUSED" : "UNKNOWN AUDIENCE",
+                       "declared '" + decision.audience + "', which this ladder does not know");
+                break;
+            case RANK_TOO_LOW:
+                report(targetAddress, callerRank, decision.refusedNow ? "REFUSED" : "WOULD REFUSE", "declared " + decision.audience);
+                break;
+            case ADMITTED:
+                break;
         }
-        // The RANK comparison lives in wouldRefuse and only there, so that what a check exercises and what a
-        // caller meets can never be two different rules. The arm above is not part of it: an audience nobody
-        // defined is not a rank mismatch, and wouldRefuse deliberately admits it while this refuses it once
-        // enforcing — the one input class on which the two answers differ, said here so the difference is a
-        // decision rather than a discrepancy.
-        if (!wouldRefuse(targetAddress))
-            return null;
+        return decision.refusedNow ? BusEntryGuard.REFUSED : null;
+    }
 
-        boolean enforced = ENFORCING && enforced(entry.audience());
-        report(targetAddress, callerRank, enforced ? "REFUSED" : "WOULD REFUSE", "declared " + entry.audience());
-        return enforced ? BusEntryGuard.REFUSED : null;
+    /** What the door FINDS about a call. What it then DOES is {@link Decision#refusedNow}, and they are two facts. */
+    enum Outcome { ADMITTED, RANK_TOO_LOW, UNDECLARED, UNKNOWN_AUDIENCE, NO_ADDRESS }
+
+    static final class Decision {
+        final Outcome outcome;
+        final String audience;   // the declared word, null where there is no row
+        final boolean refusedNow; // false for everything while observing
+
+        private Decision(Outcome outcome, String audience, boolean refusedNow) {
+            this.outcome = outcome;
+            this.audience = audience;
+            this.refusedNow = refusedNow;
+        }
+    }
+
+    /**
+     * THE rule, and the only copy of it: what the door finds about an address for a caller of a given rank, and
+     * whether it refuses on that today. Pure — no log line, no counter, no thread state.
+     *
+     * <p>Three things read it and nothing else decides: {@link #refusalReason} (what a caller meets),
+     * {@link #wouldRefuse} (what the check matrix exercises) and {@link #describeForCaller} (what the probe
+     * endpoint reports). The probe is why this was extracted. wouldRefuse alone answers "admitted" for a row
+     * whose audience is a word nobody defined, which the door refuses once enforcing; a probe built on it would
+     * have told a caller the door was open where it was not.
+     *
+     * <p>Does NOT ask {@link #judged}: whether a call is judged at all is a fact about the message, not about
+     * the address, and each reader asks it for itself.
+     */
+    static Decision decide(String targetAddress, int callerRank) {
+        if (targetAddress == null)
+            return new Decision(Outcome.NO_ADDRESS, null, ENFORCING);
+        BusEndpointCatalogue.Entry entry = BusEndpointCatalogue.entryOf(targetAddress);
+        if (entry == null) // admitted: refusing it is stage 4 — see undeclared()
+            return new Decision(Outcome.UNDECLARED, null, false);
+        String audience = entry.audience();
+        int requiredRank = requiredRank(audience);
+        if (requiredRank < 0) // once ENFORCING it refuses whatever ENFORCED_AUDIENCES says: a set of audiences
+            return new Decision(Outcome.UNKNOWN_AUDIENCE, audience, ENFORCING); // cannot name an undefined word
+        if (callerRank >= requiredRank)
+            return new Decision(Outcome.ADMITTED, audience, false);
+        return new Decision(Outcome.RANK_TOO_LOW, audience, ENFORCING && enforced(audience));
     }
 
     /**
@@ -205,13 +239,7 @@ public final class BusCallEntryPolicy implements BusEntryGuard.Checker {
      * should never have let through.
      */
     static boolean wouldRefuse(String targetAddress) {
-        if (!judged())
-            return false;
-        BusEndpointCatalogue.Entry entry = BusEndpointCatalogue.entryOf(targetAddress);
-        if (entry == null)
-            return false;
-        int requiredRank = requiredRank(entry.audience());
-        return requiredRank >= 0 && callerRank() < requiredRank;
+        return judged() && decide(targetAddress, callerRank()).outcome == Outcome.RANK_TOO_LOW;
     }
 
     /**
@@ -325,6 +353,100 @@ public final class BusCallEntryPolicy implements BusEntryGuard.Checker {
         Console.log("[BusCallEntryPolicy] 🛡 " + verdict + " a call to '" + targetAddress
             + "' (caller: " + rankName(callerRank) + ", " + declaration + ")"
             + (seen == 1 ? "" : " — " + seen + " so far"));
+    }
+
+    /**
+     * What this door would decide for THE CALLING CALLER on every declared address — the answer behind the
+     * probe endpoint ({@code service/buscall/probeEntryGuard}, registered by {@code BusCallServerJob}), which
+     * lets a client learn its reach without going through 65 writing endpoints to find out.
+     *
+     * <ul>
+     *   <li><b>The caller is read from the thread, first, and there is no parameter for it.</b> "What may I
+     *       reach" is a caller learning what it could learn by calling; "what may X reach" is an oracle about
+     *       other people. Nothing asynchronous may ever be put in front of the {@link #callerRank} read: an
+     *       answer computed after a thread hop is an answer about whoever that thread last served.</li>
+     *   <li><b>Every row comes from {@link #decide}</b>, so the probe and the door cannot disagree.</li>
+     *   <li><b>{@code refusedNow} beside {@code outcome}</b>, because while observing a rank that is too low is
+     *       still let through, and a probe that said "refused" would be wrong about a call that succeeds.</li>
+     *   <li><b>No WOULD REFUSE line is written.</b> Those lines are the census the ENFORCING flip is decided
+     *       on; a single anonymous probe would add a synthetic row for most of the catalogue. The probe has its
+     *       own counted line instead, so the quiet way of mapping the surface is not an invisible one.</li>
+     *   <li><b>Below the back office any {@code server} row is withheld</b> and counted ({@link #shownTo}): such
+     *       an address is in no client bundle, and a caller who cannot reach it has no use for its name. So the
+     *       list is caller-dependent, and {@code withheld} is there so a short list is never read as a small
+     *       surface.</li>
+     * </ul>
+     *
+     * <p>It describes the ENTRY LISTENER and nothing else: not the per-target checks inside each endpoint (this
+     * is a floor, as the class comment says), and not a frame addressed straight at a local endpoint, which this
+     * door never sees — {@code docs/security/bus-call-tier-seam.md} §13.
+     */
+    @Override
+    public Map<String, Object> describeForCaller() {
+        boolean throughTheDoor = ThreadLocalStateHolder.isClientOrigin(); // FIRST, with the line below — see above
+        int callerRank = throughTheDoor ? callerRank() : ANONYMOUS;
+        // NOT judged() and never "no client origin means the server": a frame addressed straight at this
+        // endpoint skips the entry listener and arrives with no client origin (InboundCensusCheck measures it),
+        // so that reading would hand the fullest answer to exactly the caller nothing has identified. The server
+        // has no reason to ask itself this question; whoever arrives unstamped gets the least there is.
+        boolean staff = callerRank >= BACKOFFICE;
+        reportProbe(callerRank, throughTheDoor);
+
+        List<Map<String, Object>> addresses = new ArrayList<>();
+        int withheld = 0;
+        for (BusEndpointCatalogue.Entry entry : BusEndpointCatalogue.entries().values()) {
+            if (!shownTo(entry.audience(), callerRank)) {
+                withheld++;
+                continue;
+            }
+            Decision decision = decide(entry.address(), callerRank);
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("address", entry.address());
+            row.put("audience", entry.audience());
+            row.put("outcome", outcomeName(decision.outcome));
+            row.put("refusedNow", decision.refusedNow);
+            addresses.add(row);
+        }
+        Map<String, Object> description = new LinkedHashMap<>();
+        description.put("caller", throughTheDoor ? rankName(callerRank) : UNIDENTIFIED);
+        description.put("enforcing", ENFORCING);
+        description.put("addresses", addresses);
+        description.put("withheld", withheld);
+        // Read and removed by the endpoint: whether it may add the list of what this process registered, which
+        // names implementation classes and is the back office's to see.
+        description.put(BusEntryGuard.MAY_SEE_REGISTERED_KEY, staff);
+        return description;
+    }
+
+    /**
+     * Whether a row of this audience is listed for a caller of this rank: everything, except {@code server} rows
+     * below the back office. No catalogue row is declared {@code server} at the time of writing, so on today's
+     * catalogue this withholds nothing — it is here for the day one is (sendNotification is expected to move).
+     */
+    static boolean shownTo(String audience, int callerRank) {
+        return callerRank >= BACKOFFICE || !SERVER.equals(audience);
+    }
+
+    /** The caller label for a probe that did not come through the entry listener; answered as anonymous. */
+    static final String UNIDENTIFIED = "unidentified (not through the entry listener; answered as anonymous)";
+
+    /** Worded as what the DOOR found. Never "allowed" or "authorized": a client renders these words. */
+    static String outcomeName(Outcome outcome) {
+        switch (outcome) {
+            case ADMITTED:         return "not refused at entry";
+            case RANK_TOO_LOW:     return "caller below declared audience";
+            case UNKNOWN_AUDIENCE: return "declared audience unknown";
+            case UNDECLARED:       return "undeclared";
+            default:               return "no address";
+        }
+    }
+
+    private static void reportProbe(int callerRank, boolean throughTheDoor) {
+        long seen = COUNTS.computeIfAbsent("probe\u0000" + callerRank + throughTheDoor, k -> new AtomicLong()).incrementAndGet();
+        if (seen == 1 || seen % REPORT_EVERY == 0)
+            Console.log("[BusCallEntryPolicy] 🔎 ENTRY PROBE answered (caller: "
+                + (throughTheDoor ? rankName(callerRank) : "UNIDENTIFIED, a frame that skipped the entry listener") + ")"
+                + (seen == 1 ? "" : " — " + seen + " so far"));
     }
 
     /** The caller's KIND, never the caller: no principal, no person, no run id goes into a log line. */

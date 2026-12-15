@@ -8,7 +8,7 @@ import dev.webfx.stack.com.bus.call.spi.AsyncFunctionBusCallEndpoint;
  * <p>Argument: the scheduled item id, alone. Reply: the JSON the route has always returned, which
  * says {@code ok}, {@code missingFields} or {@code error} and lets the tab render all three.
  *
- * <p><b>This is where the operation is authorised</b>, and until now nothing was: {@code GET /rest/videos/library} establishes
+ * <p><b>This is where the operation is authorised</b>, and nothing did until 14 December 2026: {@code GET /rest/videos/library} established
  * no caller at all. The caller must be able to reach {@code /medias} for the organisation of the event the scheduled item belongs to, which is the
  * guard the audio endpoints apply ({@link BunnyVideoBus}).
  *

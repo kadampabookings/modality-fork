@@ -8,7 +8,7 @@ import dev.webfx.stack.com.bus.call.spi.AsyncFunctionBusCallEndpoint;
  * <p>Arguments: {@code [eventId, page?, perPage?]}. The page size is clamped server-side, as it is on
  * the route, so a caller cannot ask for the whole library in one call.
  *
- * <p><b>This is where the operation is authorised</b>, and until now nothing was: {@code GET /rest/videos/library-videos} establishes
+ * <p><b>This is where the operation is authorised</b>, and nothing did until 14 December 2026: {@code GET /rest/videos/library-videos} established
  * no caller at all. The caller must be able to reach {@code /medias} for the event's organisation, which is the
  * guard the audio endpoints apply ({@link BunnyVideoBus}).
  *

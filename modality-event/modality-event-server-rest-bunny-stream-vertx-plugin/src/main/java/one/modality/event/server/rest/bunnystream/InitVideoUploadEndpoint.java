@@ -13,7 +13,7 @@ import dev.webfx.platform.async.Future;
  * bytes into that library until it expires. The upload itself goes straight to Bunny, so this is the
  * only point at which we can say who may start one.
  *
- * <p><b>This is where the operation is authorised</b>, and until now nothing was: {@code POST /rest/videos/init} establishes
+ * <p><b>This is where the operation is authorised</b>, and nothing did until 14 December 2026: {@code POST /rest/videos/init} established
  * no caller at all. The caller must be able to reach {@code /medias} for the organisation of the event the scheduled item belongs to, which is the
  * guard the audio endpoints apply ({@link BunnyVideoBus}).
  *
