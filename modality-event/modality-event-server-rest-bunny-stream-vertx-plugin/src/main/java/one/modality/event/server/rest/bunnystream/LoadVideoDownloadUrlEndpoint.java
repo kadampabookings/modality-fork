@@ -12,7 +12,7 @@ import dev.webfx.platform.async.Future;
  * <p>The address it hands back is a pull-zone URL, which is public to anyone holding it: this call
  * is where it is decided who may be handed one.
  *
- * <p><b>This is where the operation is authorised</b>, and until now nothing was: {@code GET /rest/videos/library-video-download} establishes
+ * <p><b>This is where the operation is authorised</b>, and nothing did until 14 December 2026: {@code GET /rest/videos/library-video-download} established
  * no caller at all. The caller must be able to reach {@code /medias} for the event's organisation, which is the
  * guard the audio endpoints apply ({@link BunnyVideoBus}).
  *

@@ -9,7 +9,7 @@ import dev.webfx.stack.com.bus.call.spi.AsyncFunctionBusCallEndpoint;
  * {@code GET /rest/videos/library-billing?eventId=} has always returned — period from and to, storage in
  * GB-months, bandwidth in bytes — so the back office reads it unchanged.
  *
- * <p><b>This is where reading it is authorised</b>, and until now nothing was: the HTTP route establishes
+ * <p><b>This is where reading it is authorised</b>, and nothing did until 14 December 2026: the HTTP route established
  * no caller at all, and an event id was its whole input. The caller must be able to reach {@code /medias}
  * for the event's organisation, which is the same guard the audio endpoints apply
  * ({@link BunnyVideoBus}). The figures are commercial — what the organisation's Bunny account is costing

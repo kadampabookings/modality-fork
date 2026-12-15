@@ -28,7 +28,7 @@ module modality.event.server.rest.bunny.stream.vertx.plugin {
     exports one.modality.event.server.rest.bunnystream;
 
     // Provided services
-    provides dev.webfx.platform.boot.spi.ApplicationModuleBooter with one.modality.event.server.rest.bunnystream.BunnyStreamRestService, one.modality.event.server.rest.bunnyaudio.BunnyAudioRestService;
+    provides dev.webfx.platform.boot.spi.ApplicationModuleBooter with one.modality.event.server.rest.bunnyaudio.BunnyAudioRestService;
     provides dev.webfx.stack.com.bus.call.spi.BusCallEndpoint with one.modality.event.server.rest.bunnyaudio.DescribeAudioStorageEndpoint, one.modality.event.server.rest.bunnyaudio.SetAudioFolderEndpoint, one.modality.event.server.rest.bunnyaudio.PrepareAudioUploadsEndpoint, one.modality.event.server.rest.bunnyaudio.DeleteAudioRecordingEndpoint, one.modality.event.server.rest.bunnyaudio.CreateAudioFoldersEndpoint, one.modality.event.server.rest.bunnystream.LoadVideoLibraryBillingEndpoint, one.modality.event.server.rest.bunnystream.LoadVideoLibraryEndpoint, one.modality.event.server.rest.bunnystream.InitVideoUploadEndpoint, one.modality.event.server.rest.bunnystream.LoadVideoUploadStatusEndpoint, one.modality.event.server.rest.bunnystream.AbortVideoUploadEndpoint, one.modality.event.server.rest.bunnystream.LoadVideoLibraryInfoEndpoint, one.modality.event.server.rest.bunnystream.LoadVideoLibraryVideosEndpoint, one.modality.event.server.rest.bunnystream.LoadVideoLibraryVideoEndpoint, one.modality.event.server.rest.bunnystream.DeleteVideoLibraryVideoEndpoint, one.modality.event.server.rest.bunnystream.LoadVideoDownloadUrlEndpoint;
 
 }

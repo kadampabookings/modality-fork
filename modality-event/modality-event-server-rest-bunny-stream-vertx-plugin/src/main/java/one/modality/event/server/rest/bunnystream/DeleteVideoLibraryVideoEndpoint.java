@@ -11,7 +11,7 @@ import dev.webfx.platform.async.Future;
  * <p>The Media row is deleted separately over the bus, where the existing write authorisation and
  * audit cover it; this is the other half, and it had none.
  *
- * <p><b>This is where the operation is authorised</b>, and until now nothing was: {@code DELETE /rest/videos/library-video} establishes
+ * <p><b>This is where the operation is authorised</b>, and nothing did until 14 December 2026: {@code DELETE /rest/videos/library-video} established
  * no caller at all. The caller must be able to reach {@code /medias} for the event's organisation, which is the
  * guard the audio endpoints apply ({@link BunnyVideoBus}).
  *

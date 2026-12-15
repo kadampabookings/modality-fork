@@ -12,7 +12,7 @@ import dev.webfx.platform.async.Future;
  * <p>A delete in the library, and the guid is the caller's: the guard is what keeps it to a library
  * this caller may touch.
  *
- * <p><b>This is where the operation is authorised</b>, and until now nothing was: {@code DELETE /rest/videos/abort} establishes
+ * <p><b>This is where the operation is authorised</b>, and nothing did until 14 December 2026: {@code DELETE /rest/videos/abort} established
  * no caller at all. The caller must be able to reach {@code /medias} for the organisation of the event the scheduled item belongs to, which is the
  * guard the audio endpoints apply ({@link BunnyVideoBus}).
  *

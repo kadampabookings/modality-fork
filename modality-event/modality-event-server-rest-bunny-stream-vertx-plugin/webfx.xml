@@ -13,7 +13,6 @@
     </dependencies>
 
     <providers>
-        <provider interface="dev.webfx.platform.boot.spi.ApplicationModuleBooter">one.modality.event.server.rest.bunnystream.BunnyStreamRestService</provider>
         <!-- Audio recordings uploaded from the back office to the organisation's Bunny storage zone: the upload
              route, and the bus endpoints that authorise it (RouteAccessGuard, /medias) and manage folders. -->
         <provider interface="dev.webfx.platform.boot.spi.ApplicationModuleBooter">one.modality.event.server.rest.bunnyaudio.BunnyAudioRestService</provider>
@@ -22,9 +21,10 @@
         <provider interface="dev.webfx.stack.com.bus.call.spi.BusCallEndpoint">one.modality.event.server.rest.bunnyaudio.PrepareAudioUploadsEndpoint</provider>
         <provider interface="dev.webfx.stack.com.bus.call.spi.BusCallEndpoint">one.modality.event.server.rest.bunnyaudio.DeleteAudioRecordingEndpoint</provider>
         <provider interface="dev.webfx.stack.com.bus.call.spi.BusCallEndpoint">one.modality.event.server.rest.bunnyaudio.CreateAudioFoldersEndpoint</provider>
-        <!-- Video library work, moved off the unauthenticated /rest/videos/* routes: the bus is where the
-             caller exists, so each endpoint can ask RouteAccessGuard whether this one may reach /medias for
-             the event's organisation. See docs/security/bunny-media-route-entitlement.md. -->
+        <!-- Video library work, moved off the unauthenticated /rest/videos/* routes, which were deleted
+             on 2026-12-15 once production no longer served a back office that called them: the bus is where
+             the caller exists, so each endpoint can ask RouteAccessGuard whether this one may reach /medias
+             for the event's organisation. See docs/security/bunny-media-route-entitlement.md. -->
         <provider interface="dev.webfx.stack.com.bus.call.spi.BusCallEndpoint">one.modality.event.server.rest.bunnystream.LoadVideoLibraryBillingEndpoint</provider>
         <provider interface="dev.webfx.stack.com.bus.call.spi.BusCallEndpoint">one.modality.event.server.rest.bunnystream.LoadVideoLibraryEndpoint</provider>
         <provider interface="dev.webfx.stack.com.bus.call.spi.BusCallEndpoint">one.modality.event.server.rest.bunnystream.InitVideoUploadEndpoint</provider>

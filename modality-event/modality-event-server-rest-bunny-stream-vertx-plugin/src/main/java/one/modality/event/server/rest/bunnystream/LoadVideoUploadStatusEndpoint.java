@@ -12,7 +12,7 @@ import dev.webfx.platform.async.Future;
  * <p>Reads like a poll and writes like a submit: it sets the Media row live, which is why it is
  * authorised and not merely rate-limited.
  *
- * <p><b>This is where the operation is authorised</b>, and until now nothing was: {@code GET /rest/videos/status} establishes
+ * <p><b>This is where the operation is authorised</b>, and nothing did until 14 December 2026: {@code GET /rest/videos/status} established
  * no caller at all. The caller must be able to reach {@code /medias} for the organisation of the event the scheduled item belongs to, which is the
  * guard the audio endpoints apply ({@link BunnyVideoBus}).
  *

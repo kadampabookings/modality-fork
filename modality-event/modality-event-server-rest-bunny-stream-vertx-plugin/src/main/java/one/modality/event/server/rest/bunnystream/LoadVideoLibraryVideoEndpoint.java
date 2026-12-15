@@ -8,7 +8,7 @@ import dev.webfx.platform.async.Future;
  *
  * <p>Arguments: {@code [eventId, guid]}.
  *
- * <p><b>This is where the operation is authorised</b>, and until now nothing was: {@code GET /rest/videos/library-video} establishes
+ * <p><b>This is where the operation is authorised</b>, and nothing did until 14 December 2026: {@code GET /rest/videos/library-video} established
  * no caller at all. The caller must be able to reach {@code /medias} for the event's organisation, which is the
  * guard the audio endpoints apply ({@link BunnyVideoBus}).
  *

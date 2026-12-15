@@ -74,7 +74,7 @@ public class BunnyVideoBusCheck {
         String refusal = RefusalText.VALUE;
 
         // 1. No caller at all — the state an HTTP request would have arrived with, which is the whole
-        //    reason these ten operations are moving off /rest/videos/*. This thread has never been given
+        //    reason these ten operations moved off /rest/videos/*. This thread has never been given
         //    a state, and runWithState(null, …) would leave whatever is there rather than clear it, so
         //    the call is made plainly.
         check("no caller is refused", refusal.equals(callBilling(new Object[] { 1857 })));
