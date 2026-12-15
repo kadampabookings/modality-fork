@@ -29,12 +29,16 @@ enum ImagePurpose {
     /** A picture placed on a pass template: {@code passes/org-<organizationId>/<uuid>.png}, a new name per upload. */
     PASS_IMAGE("pass-image", "png", true),
     /** A picture sent in a support conversation: {@code chats/<conversationId>/img-<uuid>.png}, a new name per upload. */
-    CHAT_IMAGE("chat-image", "png", true),
-    /**
-     * A member's profile picture: {@code persons/person-<id>.png}. Nothing uploads one any more (the front office
-     * dropped it); pictures uploaded before then can still be REMOVED, by the account they belong to.
+    CHAT_IMAGE("chat-image", "png", true);
+
+    /*
+     * NO PERSON_PICTURE. A member's profile picture was persons/person-<id>.png, uploadable=false and removable by
+     * the account it belonged to -- the one purpose kept for removal alone, so that pictures taken before the front
+     * office dropped the upload could still be taken down. On 2026-12-15 the persons/ folder was removed from the
+     * storage zone outright, as a GDPR decision: there is no longer a picture to remove, nor anywhere to put one.
+     * The rule this follows is the project's own -- not collecting a class of personal data beats securing it -- so
+     * do not restore the purpose to serve a picture; restore the folder's absence instead.
      */
-    PERSON_PICTURE("person-picture", "png", false);
 
     /** The extensions an event cover may be stored under; an upload writes the first and removes the others. */
     static final List<String> EVENT_IMAGE_EXTENSIONS = List.of("png", "jpg", "webp");
@@ -79,7 +83,6 @@ enum ImagePurpose {
             case BUILDING_IMAGE -> "buildings/building-" + targetId + ".png";
             case PASS_IMAGE -> "passes/org-" + targetId + "/" + UUID.randomUUID() + ".png";
             case CHAT_IMAGE -> "chats/" + targetId + "/img-" + UUID.randomUUID() + ".png";
-            case PERSON_PICTURE -> "persons/person-" + targetId + ".png";
         };
     }
 

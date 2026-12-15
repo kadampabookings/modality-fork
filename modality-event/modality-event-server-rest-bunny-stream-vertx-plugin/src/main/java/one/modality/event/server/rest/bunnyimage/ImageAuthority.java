@@ -72,7 +72,6 @@ final class ImageAuthority {
         Future<Object> seriesOrganization(long seriesId);
         Future<Object> buildingOrganization(long buildingId);
         Future<Object> conversationMember(long conversationId);
-        Future<Object> personAccount(long personId);
     }
 
     /** {@code RouteAccessGuard}, behind a seam so the rules above can be checked without a database. */
@@ -127,8 +126,6 @@ final class ImageAuthority {
             case CHAT_IMAGE -> caller.backOfficePersonId() != null
                 ? doors.mayReachAnywhere(caller, "/support-chats")
                 : rows.conversationMember(targetId).map(member -> sameId(member, caller.memberPersonId()));
-            case PERSON_PICTURE -> caller.memberAccountId() == null ? NO
-                : rows.personAccount(targetId).map(account -> sameId(account, caller.memberAccountId()));
         };
     }
 

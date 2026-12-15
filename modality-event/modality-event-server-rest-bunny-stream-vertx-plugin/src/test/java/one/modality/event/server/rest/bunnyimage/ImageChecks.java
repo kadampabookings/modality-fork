@@ -46,7 +46,6 @@ public class ImageChecks {
         public Future<Object> seriesOrganization(long id) { return owner(Map.of(20L, 1), id); }
         public Future<Object> buildingOrganization(long id) { return owner(Map.of(30L, 1), id); }
         public Future<Object> conversationMember(long id) { return owner(Map.of(40L, 500, 41L, 501), id); }
-        public Future<Object> personAccount(long id) { return owner(Map.of(500L, 900, 502L, 900, 501L, 901), id); }
     };
 
     static Future<Object> owner(Map<Long, Integer> owners, long id) {
@@ -108,7 +107,6 @@ public class ImageChecks {
         for (ImagePurpose purpose : ImagePurpose.values())
             check(purpose.code + ": the key ends in the purpose's one format, never .svg",
                 purpose.newKey(1).endsWith("." + purpose.format) && List.of("png", "jpg").contains(purpose.format));
-        check("nothing uploads a profile picture", !ImagePurpose.PERSON_PICTURE.uploadable);
         check("an unknown purpose is no purpose", ImagePurpose.of("persons") == null && ImagePurpose.of(null) == null);
 
         check("removing an event's cover reaches the three extensions it may be stored under",
@@ -191,10 +189,8 @@ public class ImageChecks {
         check("not somebody else's conversation, nor one that does not exist", !allows(ImagePurpose.CHAT_IMAGE, 41, null, true, MEMBER) && !allows(ImagePurpose.CHAT_IMAGE, 49, null, true, MEMBER));
         check("staff who may reach /support-chats", allows(ImagePurpose.CHAT_IMAGE, 41, null, true, STAFF, "/support-chats@1"));
         check("nobody removes a chat picture", !allows(ImagePurpose.CHAT_IMAGE, 40, null, false, MEMBER) && !allows(ImagePurpose.CHAT_IMAGE, 40, null, false, STAFF, "/support-chats@1"));
-        check("a profile picture is removed by its own account: the member, or another person of the account",
-            allows(ImagePurpose.PERSON_PICTURE, 500, null, false, MEMBER) && allows(ImagePurpose.PERSON_PICTURE, 502, null, false, MEMBER));
-        check("not another account's, nor a person that does not exist", !allows(ImagePurpose.PERSON_PICTURE, 501, null, false, MEMBER) && !allows(ImagePurpose.PERSON_PICTURE, 599, null, false, MEMBER));
-        check("and nobody uploads one", !allows(ImagePurpose.PERSON_PICTURE, 500, null, true, MEMBER));
+        check("'person-picture' is not a purpose any more, so no client reaches one by naming it",
+            ImagePurpose.of("person-picture") == null);
         check("an id that is no row id is refused before any lookup", !allows(ImagePurpose.EVENT_IMAGE, 0, null, true, STAFF, "/program@1") && !allows(ImagePurpose.EVENT_IMAGE, -10, null, true, STAFF, "/program@1"));
     }
 

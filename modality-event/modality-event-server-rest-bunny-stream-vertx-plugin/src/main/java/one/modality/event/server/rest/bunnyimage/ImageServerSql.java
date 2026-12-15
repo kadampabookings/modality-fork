@@ -40,11 +40,6 @@ final class ImageServerSql implements ImageAuthority.Rows {
         return firstValue("select viewer_person_id from conversation where id = $1", conversationId);
     }
 
-    @Override
-    public Future<Object> personAccount(long personId) {
-        return firstValue("select frontend_account_id from person where id = $1", personId);
-    }
-
     /** The first column of the first row, or null when there is no row. Read on THIS thread, before the async hop. */
     private static Future<Object> firstValue(String sql, long id) {
         return ThreadLocalStateHolder.runWithState(StateAccessor.createEmptyState(), () ->
