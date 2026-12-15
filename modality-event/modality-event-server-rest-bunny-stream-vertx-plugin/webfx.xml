@@ -21,6 +21,13 @@
         <provider interface="dev.webfx.stack.com.bus.call.spi.BusCallEndpoint">one.modality.event.server.rest.bunnyaudio.PrepareAudioUploadsEndpoint</provider>
         <provider interface="dev.webfx.stack.com.bus.call.spi.BusCallEndpoint">one.modality.event.server.rest.bunnyaudio.DeleteAudioRecordingEndpoint</provider>
         <provider interface="dev.webfx.stack.com.bus.call.spi.BusCallEndpoint">one.modality.event.server.rest.bunnyaudio.CreateAudioFoldersEndpoint</provider>
+        <!-- Images in the storage zone (event and series covers, player posters, buildings, pass and chat
+             pictures): the ticketed upload route, and the two bus endpoints that judge the caller against the
+             row the image belongs to. They replace webfx-stack's /rest/images/upload and /rest/images/delete,
+             which asked for no caller and let the request name the storage key. -->
+        <provider interface="dev.webfx.platform.boot.spi.ApplicationModuleBooter">one.modality.event.server.rest.bunnyimage.BunnyImageRestService</provider>
+        <provider interface="dev.webfx.stack.com.bus.call.spi.BusCallEndpoint">one.modality.event.server.rest.bunnyimage.PrepareImageUploadEndpoint</provider>
+        <provider interface="dev.webfx.stack.com.bus.call.spi.BusCallEndpoint">one.modality.event.server.rest.bunnyimage.DeleteImageEndpoint</provider>
         <!-- Video library work, moved off the unauthenticated /rest/videos/* routes, which were deleted
              on 2026-12-15 once production no longer served a back office that called them: the bus is where
              the caller exists, so each endpoint can ask RouteAccessGuard whether this one may reach /medias

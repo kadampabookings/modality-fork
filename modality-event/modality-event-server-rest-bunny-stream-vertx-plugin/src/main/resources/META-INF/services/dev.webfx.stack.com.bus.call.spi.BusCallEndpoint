@@ -3,6 +3,8 @@ one.modality.event.server.rest.bunnyaudio.SetAudioFolderEndpoint
 one.modality.event.server.rest.bunnyaudio.PrepareAudioUploadsEndpoint
 one.modality.event.server.rest.bunnyaudio.DeleteAudioRecordingEndpoint
 one.modality.event.server.rest.bunnyaudio.CreateAudioFoldersEndpoint
+one.modality.event.server.rest.bunnyimage.PrepareImageUploadEndpoint
+one.modality.event.server.rest.bunnyimage.DeleteImageEndpoint
 one.modality.event.server.rest.bunnystream.LoadVideoLibraryBillingEndpoint
 one.modality.event.server.rest.bunnystream.LoadVideoLibraryEndpoint
 one.modality.event.server.rest.bunnystream.InitVideoUploadEndpoint
