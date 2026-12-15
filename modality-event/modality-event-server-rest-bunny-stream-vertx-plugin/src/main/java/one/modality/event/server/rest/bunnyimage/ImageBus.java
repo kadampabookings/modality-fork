@@ -25,23 +25,20 @@ final class ImageBus {
     private ImageBus() {
     }
 
-    /** The storage zone, behind a seam for the checks. */
+    /**
+     * The storage zone, behind a seam for the checks.
+     *
+     * <p>REMOVAL ONLY, AND DELIBERATELY SO. {@code CloudImageService.exists} is not here because it must not be
+     * asked: against Bunny it is a HEAD on the storage API that answers false for keys that are plainly there,
+     * and {@code BunnyImageProvider.exists} turns any failure into a quiet false (it logs only a 401). The React
+     * client has worked around the same false negatives for as long as it has had an image: see the comment on
+     * {@code useEventImage}, which probes the CDN with an {@code <img>} rather than ask this question.
+     */
     interface Storage {
-        Future<Boolean> exists(String key);
         Future<Void> delete(String key);
     }
 
-    static final Storage CLOUD_IMAGES = new Storage() {
-        @Override
-        public Future<Boolean> exists(String key) {
-            return CloudImageService.exists(key);
-        }
-
-        @Override
-        public Future<Void> delete(String key) {
-            return CloudImageService.delete(key, true);
-        }
-    };
+    static final Storage CLOUD_IMAGES = key -> CloudImageService.delete(key, true);
 
     /** {@code [purpose, targetId, eventId?]} → {@code {"ticket":…,"key":…}}. */
     static Future<String> prepareUpload(Object argument, ImageAuthority.Caller caller, ImageAuthority.Rows rows,
@@ -63,8 +60,13 @@ final class ImageBus {
     }
 
     /**
-     * {@code [purpose, targetId, key?, eventId?]} → {@code {"deleted":true|false}}: false when there was nothing
-     * at the key, which the storage provider itself cannot tell from a removal (it counts a 404 as done).
+     * {@code [purpose, targetId, key?, eventId?]} → {@code {"deleted":true}} once the zone has been asked to
+     * remove every key the row can hold.
+     *
+     * <p>IT DOES NOT PROMISE THERE WAS SOMETHING THERE, and cannot: the storage provider counts a 404 as done.
+     * It said {@code false} for that case until 2026-12-15, by asking whether the key existed first -- which made
+     * every removal in the back office a silent no-op reported as a success, because the question is the one
+     * {@link Storage} now refuses to carry. No caller reads the value; the React client discards it.
      */
     static Future<String> delete(Object argument, ImageAuthority.Caller caller, ImageAuthority.Rows rows,
                                  ImageAuthority.Doors doors, Storage storage) {
@@ -84,14 +86,19 @@ final class ImageBus {
         ).map(deleted -> "{\"deleted\":" + deleted + "}"));
     }
 
-    /** Removes each key that holds something, one after the other; true when at least one did. */
+    /**
+     * Asks the zone to remove each key in turn, whether or not it holds anything.
+     *
+     * <p>ASKING FIRST IS WHAT BROKE IT. A key is cheap to remove and the provider treats a missing one as done,
+     * so the only thing a prior existence check bought was the {@code false} in the reply -- and it bought that
+     * with a probe that answers false for everything, which skipped the removal itself. An event cover is asked
+     * for under each of its three extensions for the same reason: the one that holds the image cannot be known
+     * without asking a question this code is no longer willing to ask.
+     */
     static Future<Boolean> deleteAll(List<String> keys, int index, boolean deletedSoFar, Storage storage) {
         if (index >= keys.size())
             return Future.succeededFuture(deletedSoFar);
-        String key = keys.get(index);
-        return storage.exists(key).compose(exists -> Boolean.TRUE.equals(exists)
-            ? storage.delete(key).compose(done -> deleteAll(keys, index + 1, true, storage))
-            : deleteAll(keys, index + 1, deletedSoFar, storage));
+        return storage.delete(keys.get(index)).compose(done -> deleteAll(keys, index + 1, true, storage));
     }
 
     static <T> Future<T> refused() {

@@ -231,23 +231,29 @@ public class ImageChecks {
         check("a refused request left no ticket behind", ImageUploadTickets.issue(ImagePurpose.CHAT_IMAGE, 1, "k") != null);
         ImageUploadTickets.clear();
 
+        // THE FAKE ZONE NO LONGER ANSWERS QUESTIONS, because the real one answered this one wrongly. Until
+        // 2026-12-15 this seam had an exists(key) that these checks backed with a map -- it told the truth, every
+        // assertion passed, and the removal was a no-op in production: against Bunny that probe answers false for
+        // keys that are plainly there, so the delete it guarded never ran. Measured on staging that day, with
+        // four series covers rendering in the back office while the server reported every one of them absent.
+        // A seam that cannot be asked cannot be wrong about the answer.
         Map<String, Boolean> zone = new HashMap<>(Map.of("buildings/building-30.png", true, "events/event-10.jpg", true, "persons/person-501.png", true));
         List<String> deleted = new ArrayList<>();
-        ImageBus.Storage storage = new ImageBus.Storage() {
-            public Future<Boolean> exists(String key) { return Future.succeededFuture(zone.getOrDefault(key, false)); }
-            public Future<Void> delete(String key) { deleted.add(key); zone.remove(key); return Future.succeededFuture(); }
-        };
+        ImageBus.Storage storage = key -> { deleted.add(key); zone.remove(key); return Future.succeededFuture(); };
         Future<String> removed = ImageBus.delete(new Object[] { "building-image", 30 }, STAFF, ROWS, rooms, storage);
-        check("a removal says it removed something", removed.succeeded() && removed.result().equals("{\"deleted\":true}") && deleted.equals(List.of("buildings/building-30.png")));
+        check("a removal reaches the zone", removed.succeeded() && removed.result().equals("{\"deleted\":true}") && deleted.equals(List.of("buildings/building-30.png")));
         removed = ImageBus.delete(new Object[] { "building-image", 30 }, STAFF, ROWS, rooms, storage);
-        check("and says so when there was nothing there, without asking the zone to delete", removed.succeeded() && removed.result().equals("{\"deleted\":false}") && deleted.size() == 1);
+        check("and reaches it again for a key that is already gone, rather than deciding for itself that it is",
+              removed.succeeded() && removed.result().equals("{\"deleted\":true}") && deleted.size() == 2);
         removed = ImageBus.delete(new Object[] { "event-image", 10 }, STAFF, ROWS, doors("/program@1"), storage);
-        check("an event's cover is removed under whichever extension holds it", removed.succeeded() && deleted.contains("events/event-10.jpg") && deleted.size() == 2);
+        check("an event's cover is removed under every extension it could be held as, the right one among them",
+              removed.succeeded() && deleted.contains("events/event-10.jpg") && !zone.containsKey("events/event-10.jpg")
+                  && deleted.size() == 5);
         check("a removal the caller may not make reaches nothing",
             refusal.equals(failure(ImageBus.delete(new Object[] { "person-picture", 501 }, MEMBER, ROWS, doors(), storage)))
                 && refusal.equals(failure(ImageBus.delete(new Object[] { "pass-image", 1, "persons/person-501.png" }, STAFF, ROWS, rooms, storage)))
                 && refusal.equals(failure(ImageBus.delete(new Object[] { "building-image", 30 }, MEMBER, ROWS, rooms, storage)))
-                && deleted.size() == 2 && zone.containsKey("persons/person-501.png"));
+                && deleted.size() == 5 && zone.containsKey("persons/person-501.png"));
         check("a pass removal names its event after the key, and the event must be the organisation's",
             ImageBus.delete(new Object[] { "pass-image", 1, "passes/org-1/223e4567-e89b-12d3-a456-426614174000.png", 10 }, STAFF, ROWS, doors("/registration@1/10"), storage).succeeded()
                 && refusal.equals(failure(ImageBus.delete(new Object[] { "pass-image", 1, "passes/org-1/223e4567-e89b-12d3-a456-426614174000.png", 11 }, STAFF, ROWS, doors("/registration@1/11", "/registration@2/11"), storage)))
