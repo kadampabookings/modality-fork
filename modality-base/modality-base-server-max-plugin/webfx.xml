@@ -19,8 +19,8 @@
         <plugin-module>modality-base-server-min-plugin</plugin-module>
 
         <!-- Machine translation (DeepL) as bus endpoints, for staff and testers. The open /rest/deepl routes it
-             replaces come from webfx-stack-cloud-deepl-server-plugin (listed in modality-event-server-max-plugin)
-             and are deleted once no deployed client calls them. -->
+             replaced are deleted; webfx-stack-cloud-deepl-server-plugin (listed in
+             modality-event-server-max-plugin) now only declares the configuration this plugin reads. -->
         <plugin-module>modality-base-server-deepl-plugin</plugin-module>
 
         <!-- Facebook and Google SSO are DELIBERATELY ABSENT. Neither gateway verifies anything: Google's

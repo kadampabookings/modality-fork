@@ -11,7 +11,8 @@
 
         <plugin-module>modality-event-server-min-plugin</plugin-module>
 
-        <!-- DeepL service, used by modality-event-backoffice-activity-medias-plugin which is included in modality-event-backoffice-max-plugin -->
+        <!-- Listed for the DeepL configuration it declares (webfx.stack.cloud.deepl.server), which
+             modality-base-server-deepl-plugin reads. It no longer registers the open /rest/deepl routes. -->
         <plugin-module>webfx-stack-cloud-deepl-server-plugin</plugin-module>
 
         <!-- Bunny.net Stream REST proxy: /rest/videos/* endpoints used by the
