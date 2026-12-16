@@ -21,7 +21,7 @@ import java.util.Set;
 
 /**
  * A device subscribes to push notifications for its own person, its own proved address and its own bookings, and a
- * subscription's endpoint is never rewritten.
+ * subscription already registered is never touched by a client write.
  *
  * <p><b>The hole (2026-11-12).</b> The front office writes {@code PushSubscription} (one row per device: the push
  * service endpoint and its keys) and {@code PushSubscriptionRecipient} (what that device wants to hear about: a
@@ -41,8 +41,8 @@ import java.util.Set;
  *       login, nothing else; its {@code document}, when set, is a booking of the caller's account. A guest names no
  *       person and no address (a booking made under their cart's address at most), and a caller with nobody to be
  *       names nothing at all.</li>
- *   <li><b>A subscription</b> may be inserted, and updated — but never its {@code endpoint}, which is where the
- *       notifications go.</li>
+ *   <li><b>A subscription</b> may be inserted only, and <b>a recipient hangs from a subscription its own batch
+ *       inserts</b> (since 2026-12-15, below).</li>
  * </ul>
  *
  * <p><b>Why only a PROVED address</b> (security review, 2026-11-12, which found the first version open). Delivery
@@ -57,10 +57,15 @@ import java.util.Set;
  * clients (ClientReadSecrets, equality only): /rest/push/rotate-subscription moves a subscription given just its old
  * endpoint and asks no sign-in, so a readable endpoint was a redirect anyone could perform.
  *
- * <p><b>What it does not close.</b> Subscription ids are sequential, so a client can, by id, overwrite another
- * device's keys, attach a recipient of its own to it, or delete it: that silences or spams the other device, it does
- * not deliver its notifications elsewhere. An event or
- * organisation recipient with no identity hears that event's or organisation's broadcasts, which are not personal.
+ * <p><b>No row by id (2026-12-15).</b> Subscription ids are sequential and the table has no owner, so an id proves
+ * nothing: until then a client could overwrite another device's keys, delete it, or attach a recipient to it, which
+ * silenced or spammed that device. The front office now sends its endpoint, which only that device holds, to
+ * SubscribePushDeviceEndpoint and RemovePushDeviceEndpoint (person plugin, PushDeviceRules), and this rule refuses
+ * every client write naming an existing row. What is left is a new device and its first recipient in one batch, as
+ * bundles from before that change still write it; once none do, both tables can be closed to clients outright.
+ *
+ * <p><b>What stays open.</b> An event or organisation recipient with no identity hears that event's or
+ * organisation's broadcasts, which are not personal.
  *
  * <p><b>Observed first</b> ("WOULD REFUSE a push subscription write"), switched on after a week's census (see
  * {@link #ENFORCING}).
@@ -80,9 +85,9 @@ final class PushSubscriptionWritePolicy implements ClientSubmitGuard.WritePolicy
     /** Told to the caller. */
     static final String REFUSED = "Notifications can only be subscribed to for yourself";
 
-    /** What a device may refresh on its own subscription (use-push-subscription.ts) - everything but the endpoint. */
-    static final Set<String> SUBSCRIPTION_UPDATE_FIELDS = Set.of(
-        "p256dhKey", "authKey", "lang", "timezone", "displayMode", "appTimestamp", "userAgent", "lastSeenAt", "vapidPublicKey");
+    /** The fields of a new subscription, as front-office bundles write it. */
+    static final Set<String> SUBSCRIPTION_FIELDS = Set.of(
+        "endpoint", "p256dhKey", "authKey", "lang", "timezone", "displayMode", "appTimestamp", "userAgent", "lastSeenAt", "vapidPublicKey");
 
     /** The fields of a recipient row the front office writes ({@code userAgent} from older bundles). */
     static final Set<String> RECIPIENT_FIELDS = Set.of(
@@ -204,11 +209,20 @@ final class PushSubscriptionWritePolicy implements ClientSubmitGuard.WritePolicy
     }
 
     private static Future<String> judgeSubscription(WriteRequest write) {
-        if (write.verb() != WriteVerb.UPDATE)
-            return ok(); // a new device, or one removing itself - see "What it does not close"
-        if (!onlyFields(write, SUBSCRIPTION_UPDATE_FIELDS))
-            return refuse("rewrites where a device's notifications go");
+        if (write.verb() != WriteVerb.INSERT)
+            return refuse(write.verb() == WriteVerb.DELETE ? "removes a device by id" : "changes a device by id");
+        if (!onlyFields(write, SUBSCRIPTION_FIELDS))
+            return refuse("registers a device with fields the front office does not set");
         return ok();
+    }
+
+    /**
+     * Whether the recipient hangs from a subscription inserted by its own batch. Not merely "is a reference": ids are
+     * per table and sequential, so a reference to some other row the batch inserts could land on a stranger's device.
+     */
+    private static boolean namesOwnNewDevice(WriteRequest write) {
+        return value(write, "subscription") instanceof GeneratedKeyReference reference
+               && SUBSCRIPTION.equals(write.batchInsertAt(reference.getStatementBatchIndex()));
     }
 
     private static Future<String> judgeRecipient(WriteRequest write, Caller caller, OwnershipLookup lookup) {
@@ -216,6 +230,8 @@ final class PushSubscriptionWritePolicy implements ClientSubmitGuard.WritePolicy
             return refuse(write.verb() == WriteVerb.DELETE ? "removes a recipient" : "changes a recipient"); // the server unsubscribes
         if (!onlyFields(write, RECIPIENT_FIELDS))
             return refuse("subscribes with fields the front office does not set");
+        if (!namesOwnNewDevice(write))
+            return refuse("attaches a recipient to a device by id");
         Object person = value(write, "person"), document = value(write, "document");
         String email = lower(value(write, "email"));
         boolean namesEmail = value(write, "email") != null;

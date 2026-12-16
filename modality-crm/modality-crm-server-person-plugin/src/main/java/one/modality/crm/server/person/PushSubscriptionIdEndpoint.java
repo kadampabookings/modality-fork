@@ -26,9 +26,12 @@ import dev.webfx.stack.orm.datasourcemodel.service.DataSourceModelService;
  * endpoint is guessing the token.
  *
  * <p><b>Who may ask.</b> A verified member ({@link MemberSessionGuard}) — the callers the {@code fo} tier admitted
- * to the table read it replaces, so nothing that worked stops working and nothing new is opened. The writes that
- * follow (update the keys, delete the row, insert recipients) stay client writes, governed by
- * PushSubscriptionWritePolicy.
+ * to the table read it replaces, so nothing that worked stops working and nothing new is opened.
+ *
+ * <p><b>Only old tabs ask now (2026-12-15).</b> The front office subscribes and unsubscribes through
+ * {@link SubscribePushDeviceEndpoint} and {@link RemovePushDeviceEndpoint}, which take the endpoint itself, and
+ * PushSubscriptionWritePolicy refuses the writes by id that used to follow this lookup. It can go once no bundle
+ * from before that date is open.
  *
  * <p><b>Argument</b>: {@code [endpoint]}, an https URL of at most {@link #MAX_ENDPOINT_LENGTH} characters.
  * <b>Reply</b>: {@code {id: n}}, or {@code {id: null}} when no row has it.

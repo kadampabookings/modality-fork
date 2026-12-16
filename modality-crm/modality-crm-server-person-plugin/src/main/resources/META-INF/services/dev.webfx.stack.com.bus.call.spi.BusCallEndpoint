@@ -38,3 +38,5 @@ one.modality.crm.server.person.LinkedMemberGendersEndpoint
 one.modality.crm.server.person.LivestreamSupportCountsEndpoint
 one.modality.crm.server.person.ClaimableBookingsEndpoint
 one.modality.crm.server.person.PushSubscriptionIdEndpoint
+one.modality.crm.server.person.SubscribePushDeviceEndpoint
+one.modality.crm.server.person.RemovePushDeviceEndpoint

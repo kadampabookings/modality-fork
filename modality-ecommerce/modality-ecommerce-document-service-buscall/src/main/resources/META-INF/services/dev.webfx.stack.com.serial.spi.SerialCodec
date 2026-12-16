@@ -21,6 +21,7 @@ one.modality.ecommerce.document.service.buscall.serial.registration.documentline
 one.modality.ecommerce.document.service.buscall.serial.registration.documentline.ReleaseDocumentLineEventSerialCodec
 one.modality.ecommerce.document.service.buscall.serial.registration.documentline.PriceDocumentLineEventSerialCodec
 one.modality.ecommerce.document.service.buscall.serial.registration.documentline.RemoveDocumentLineEventSerialCodec
+one.modality.ecommerce.document.service.buscall.serial.registration.documentline.SetAttendancesVideoAccessEventSerialCodec
 one.modality.ecommerce.document.service.buscall.serial.registration.moneytransfer.RemoveMoneyTransferEventSerialCodec
 one.modality.ecommerce.document.service.buscall.serial.registration.ConfirmDocumentEventSerialCodec
 one.modality.ecommerce.document.service.buscall.serial.registration.FlagDocumentEventSerialCodec

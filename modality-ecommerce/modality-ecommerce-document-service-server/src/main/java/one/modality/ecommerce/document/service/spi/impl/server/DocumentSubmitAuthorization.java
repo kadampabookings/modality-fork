@@ -4,6 +4,7 @@ import dev.webfx.platform.async.Future;
 import dev.webfx.stack.orm.datasourcemodel.service.DataSourceModelService;
 import dev.webfx.stack.orm.entity.Entities;
 import dev.webfx.stack.orm.entity.Entity;
+import dev.webfx.stack.orm.entity.EntityId;
 import dev.webfx.stack.orm.entity.EntityStore;
 import dev.webfx.stack.session.state.StateAccessor;
 import dev.webfx.stack.session.state.ThreadLocalStateHolder;
@@ -158,6 +159,10 @@ final class DocumentSubmitAuthorization {
     /**
      * The existing rows the events name, read from the replayed entities (DocumentSubmitRequest.create replays them
      * on the caller's thread). A row this submit inserts is new and is not a target: nobody owns it yet.
+     *
+     * <p>Attendances are read from the ids the event carries, not from its replayed entities. RemoveAttendancesEvent
+     * queues its deletes without creating any entity, so until 2026-12-16 it named no attendance here, and one of
+     * somebody else's booking could be deleted by naming it beside one's own booking and line.
      */
     static Targets existingTargets(AbstractDocumentEvent[] events) {
         Set<Object> documents = new LinkedHashSet<>(), lines = new LinkedHashSet<>(), attendances = new LinkedHashSet<>();
@@ -169,10 +174,10 @@ final class DocumentSubmitAuthorization {
                 if (line != null && !line.isNew())
                     lines.add(String.valueOf(Entities.getPrimaryKey(line)));
             }
-            if (event instanceof AbstractAttendancesEvent attendancesEvent && attendancesEvent.getAttendances() != null)
-                for (Attendance attendance : attendancesEvent.getAttendances())
-                    if (attendance != null && !attendance.isNew())
-                        attendances.add(String.valueOf(Entities.getPrimaryKey(attendance)));
+            if (event instanceof AbstractAttendancesEvent attendancesEvent && attendancesEvent.getAttendancesPrimaryKeys() != null)
+                for (Object attendancePrimaryKey : attendancesEvent.getAttendancesPrimaryKeys())
+                    if (attendancePrimaryKey != null && !EntityId.create(Attendance.class, attendancePrimaryKey).isNew())
+                        attendances.add(String.valueOf(attendancePrimaryKey));
         }
         return new Targets(documents, lines, attendances);
     }
