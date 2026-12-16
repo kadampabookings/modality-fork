@@ -18,6 +18,11 @@
         <!-- Min -->
         <plugin-module>modality-base-server-min-plugin</plugin-module>
 
+        <!-- Machine translation (DeepL) as bus endpoints, for staff and testers. The open /rest/deepl routes it
+             replaces come from webfx-stack-cloud-deepl-server-plugin (listed in modality-event-server-max-plugin)
+             and are deleted once no deployed client calls them. -->
+        <plugin-module>modality-base-server-deepl-plugin</plugin-module>
+
         <!-- Facebook and Google SSO are DELIBERATELY ABSENT. Neither gateway verifies anything: Google's
              authenticateImpl is `promise.complete(PREFIX + token)` with a "No double verification for
              now" comment, and both read their claims from a JWT decoded without checking its signature
