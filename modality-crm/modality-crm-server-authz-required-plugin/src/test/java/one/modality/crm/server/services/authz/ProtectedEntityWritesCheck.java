@@ -45,6 +45,11 @@ public class ProtectedEntityWritesCheck {
         return ProtectedEntityWritesJob.requiredCodeGroups(entity, fields);
     }
 
+    /** Whether a caller holding exactly these codes meets every group — the decision holdsAllGroups makes. */
+    static boolean satisfiedBy(List<String[]> groups, String... held) {
+        return groups.stream().allMatch(g -> Arrays.stream(g).anyMatch(Arrays.asList(held)::contains));
+    }
+
     public static void main(String[] args) {
         System.out.println("entities the policy does not cover:");
         check("an unprotected entity requires nothing", groupsFor("Event", "name").isEmpty());
@@ -61,6 +66,21 @@ public class ProtectedEntityWritesCheck {
             requiresAlone(groupsFor("Document", "payer", "cancelled"), "ServerBookingWrite"));
         check("a line's room needs AllocateRooms", requiresAlone(groupsFor("DocumentLine", "resourceConfiguration"), "AllocateRooms"));
         check("any other field of a line needs ServerBookingWrite", requiresAlone(groupsFor("DocumentLine", "cancelled"), "ServerBookingWrite"));
+        check("a hand-picked allocation is kept by a holder of AllocateRooms",
+            satisfiedBy(groupsFor("DocumentLine", "lockAllocation"), "AllocateRooms"));
+        check("and handed back to the rules by one (unlock + re-run, one statement)",
+            satisfiedBy(groupsFor("DocumentLine", "lockAllocation", "triggerDeferAllocate"), "AllocateRooms"));
+        check("the lock needs AllocateRooms alone: the other booking codes do not reach it",
+            requiresAlone(groupsFor("DocumentLine", "lockAllocation"), "AllocateRooms")
+            && !satisfiedBy(groupsFor("DocumentLine", "lockAllocation"),
+                "EditBookingDetails", "EditMediaAccess", "RunEducationProgramRegistration"));
+        check("so does the re-run", !satisfiedBy(groupsFor("DocumentLine", "triggerDeferAllocate"), "EditBookingDetails"));
+        check("a holder of AllocateRooms still cannot write a line's other fields",
+            !satisfiedBy(groupsFor("DocumentLine", "price_discount"), "AllocateRooms")
+            && !satisfiedBy(groupsFor("DocumentLine", "cancelled"), "AllocateRooms"));
+        check("nor hide one behind the lock",
+            !satisfiedBy(groupsFor("DocumentLine", "lockAllocation", "price_discount"), "AllocateRooms")
+            && requiresAlone(groupsFor("DocumentLine", "lockAllocation", "price_discount"), "ServerBookingWrite"));
         check("a recording's availability needs EditMediaAccess", requiresAlone(groupsFor("Attendance", "expirationDate"), "EditMediaAccess"));
         check("a near-miss on the textual pre-filter requires nothing", groupsFor("Mail", "letter").isEmpty());
 
