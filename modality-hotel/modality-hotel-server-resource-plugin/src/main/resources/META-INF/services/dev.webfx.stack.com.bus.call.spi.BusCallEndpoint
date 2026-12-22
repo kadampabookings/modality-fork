@@ -1,1 +1,3 @@
 one.modality.hotel.server.resource.DeleteRoomEndpoint
+one.modality.hotel.server.resource.LoadRoomAccessEndpoint
+one.modality.hotel.server.resource.SaveRoomAccessEndpoint

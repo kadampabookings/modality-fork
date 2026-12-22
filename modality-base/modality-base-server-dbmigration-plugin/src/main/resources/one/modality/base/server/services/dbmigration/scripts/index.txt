@@ -193,3 +193,6 @@ V0194__drop_task_metrics.sql
 V0195__item_display_only.sql
 V0196__index_document_event_person.sql
 V0197__erase_past_event_room_mate_names.sql
+V0198__route_to_reception.sql
+V0199__room_door_code_and_key.sql
+V0200__clear_door_code_when_room_changes_centre.sql

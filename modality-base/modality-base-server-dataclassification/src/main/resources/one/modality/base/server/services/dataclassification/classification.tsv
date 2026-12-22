@@ -460,6 +460,8 @@ pool	*	no	no	no	not-pii	allocation config
 pool_allocation	*	no	no	no	not-pii	ids only
 rate	*	no	no	no	not-pii	pricing config
 resource	*	no	no	no	not-pii	room config, incl. setup_beds and setup_date (V0142: the beds a room is set up with, and when — never who)
+resource	door_code	no	no	yes	anonymised	the code that opens the room's door (V0199), nulled; about a door, not a person, but a live credential to a bedroom. This row stands beside the table's '*' row, which would admit it silently
+resource	needs_key	no	no	no	unlisted	V0199 (boolean): whether the room is opened with a key; the anonymiser leaves it
 role	*	no	no	no	not-pii	reference
 role_attribution	*	no	no	no	not-pii	ids only
 scheduled_boundary	*	no	no	no	not-pii	scheduling config

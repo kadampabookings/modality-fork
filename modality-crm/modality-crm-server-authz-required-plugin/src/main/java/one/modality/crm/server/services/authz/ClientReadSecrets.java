@@ -24,6 +24,7 @@ import dev.webfx.stack.db.query.ClientReadDenyList;
  *   <li>{@code smtp_account.password} — sending mail as the organisation, from its own domain.</li>
  *   <li>{@code push_subscription} auth and p256dh keys — with them, anyone can push notifications to a member's
  *       devices. Clients write them and never read them back.</li>
+ *   <li>{@code resource.door_code} — it opens a room somebody sleeps in, at a real door.</li>
  * </ul>
  *
  * <p>Each was checked against what the React apps actually query before being listed: none reads any of them, and
@@ -57,6 +58,9 @@ final class ClientReadSecrets {
         ClientReadDenyList.denyColumn("smtp_account", "password");
         ClientReadDenyList.denyColumn("push_subscription", "auth_key");
         ClientReadDenyList.denyColumn("push_subscription", "p256dh_key");
+        // The code of a room's door (V0199). It is in no domain model, so no DQL names it; this is what still holds if
+        // somebody adds it there. Read by LoadRoomAccessEndpoint, for a desk or room manager of the room's own centre.
+        ClientReadDenyList.denyColumn("resource", "door_code");
         // DENIED 2026-10-30, 29 days after it was ready — see the note below for what it waited on and why
         // that wait was already over. A flat deny, NOT an equality exception: nothing looks an organisation
         // up BY its API key, and a testable secret is a per-character oracle.
