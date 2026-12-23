@@ -1,3 +1,7 @@
+one.modality.hotel.server.resource.AddHouseholdNoteEndpoint
 one.modality.hotel.server.resource.DeleteRoomEndpoint
+one.modality.hotel.server.resource.LoadHouseholdNotesEndpoint
 one.modality.hotel.server.resource.LoadRoomAccessEndpoint
+one.modality.hotel.server.resource.LoadSameGuestsEndpoint
+one.modality.hotel.server.resource.RemoveHouseholdNoteEndpoint
 one.modality.hotel.server.resource.SaveRoomAccessEndpoint

@@ -196,3 +196,5 @@ V0197__erase_past_event_room_mate_names.sql
 V0198__route_to_reception.sql
 V0199__room_door_code_and_key.sql
 V0200__clear_door_code_when_room_changes_centre.sql
+V0201__household_note.sql
+V0202__route_to_household_rounds.sql

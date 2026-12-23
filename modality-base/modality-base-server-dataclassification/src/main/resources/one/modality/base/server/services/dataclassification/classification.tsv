@@ -422,6 +422,7 @@ spare_owner_row_backup	*	yes	REVIEW	REVIEW	truncated	operational backup, raw pre
 v0011_kbs2_link_backup	*	yes	REVIEW	REVIEW	truncated	operational backup, raw pre-migration PII
 v0012_kbs2_link_backup	*	yes	REVIEW	REVIEW	truncated	operational backup, raw pre-migration PII
 v0013_kbs2_link_backup	*	yes	REVIEW	REVIEW	truncated	operational backup, raw pre-migration PII
+household_note	*	yes	REVIEW	no	truncated	the household team's own notes on rooms (V0201): free text typed on a shared tablet; the pages ask for no guest name and no health detail, but nothing can prevent one, and a staging copy has no use for production's
 filter	*	no	no	no	not-pii	saved back-office filters (DSQL fragments; review if operators embed names)
 issue	*	no	no	no	not-pii	support issue presets
 item	*	no	no	no	not-pii	catalogue, incl. lay_allowed and ordained_allowed (V0162: booleans about the item, who it is open to) and display_only (V0195: boolean, shown on the program and never booked)

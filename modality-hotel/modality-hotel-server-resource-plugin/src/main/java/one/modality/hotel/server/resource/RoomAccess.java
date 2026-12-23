@@ -57,7 +57,7 @@ final class RoomAccess {
      * the centre: {@code global_site_id} alone is a column a client may write, so it could be pointed at another
      * centre's site. A room or a site that changes centre loses its code (V0200), so moving one reads nothing either.
      */
-    private static final String OWN_ROOMS =
+    static final String OWN_ROOMS =
         " organization o join site s on s.id = o.global_site_id and s.organization_id = o.id join resource r on r.site_id = s.id";
 
     /** A centre's own rooms with something to say. {@code $1} = organization. */
@@ -123,7 +123,7 @@ final class RoomAccess {
     }
 
     /** A positive integer that fits an id column, from whatever width of number the wire delivered. */
-    private static Integer positiveIntOf(Object value) {
+    static Integer positiveIntOf(Object value) {
         if (!(value instanceof Number number) || value instanceof Double || value instanceof Float)
             return null;
         long id = number.longValue();
@@ -153,7 +153,7 @@ final class RoomAccess {
     }
 
     /** Whether the caller of {@code state} may open a screen at a centre; any failure is a no. */
-    private static Future<Boolean> mayReach(Object state, String route, Object organizationId) {
+    static Future<Boolean> mayReach(Object state, String route, Object organizationId) {
         return ThreadLocalStateHolder.runWithState(state, () ->
                 RouteAccessGuard.whenCallerMayReach(route, organizationId, null, () -> Future.succeededFuture(true)))
             .recover(refusal -> Future.succeededFuture(false));
@@ -203,7 +203,7 @@ final class RoomAccess {
     }
 
     /** Runs a statement as the server: raw SQL is refused from a client. */
-    private static <T> T asServer(Supplier<T> call) {
+    static <T> T asServer(Supplier<T> call) {
         return ThreadLocalStateHolder.runWithState(StateAccessor.createEmptyState(), call);
     }
 }
