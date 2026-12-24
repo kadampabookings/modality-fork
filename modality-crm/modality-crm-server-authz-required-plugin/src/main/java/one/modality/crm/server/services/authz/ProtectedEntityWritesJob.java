@@ -237,6 +237,13 @@ public final class ProtectedEntityWritesJob implements ApplicationJob {
             RUN_EDUCATION_PROGRAM_REGISTRATION, "ManageEducationProgramRegistrants", EDIT_BOOKING_DETAILS }),
         // Which room a line is in: the rooming tab, rooms setup and event room setup.
         Map.entry("DocumentLine.resourceConfiguration", new String[] { ALLOCATE_ROOMS }),
+        // Keeping a hand-picked room or place against the event's allocation rules (lockAllocation = true, which
+        // deferred_allocate_document_line() reads before it lets a rule move the line), and handing the line back
+        // to the rules (lockAllocation = false with triggerDeferAllocate = true, which re-runs the database's
+        // allocation of that one line, within its own site and item). The registration screen writes them beside the
+        // room; no document event carries them, so this generic write is the only client road to either.
+        Map.entry("DocumentLine.lockAllocation",       new String[] { ALLOCATE_ROOMS }),
+        Map.entry("DocumentLine.triggerDeferAllocate", new String[] { ALLOCATE_ROOMS }),
         // How long a booked recording stays watchable.
         Map.entry("Attendance.expirationDate", new String[] { EDIT_MEDIA_ACCESS })
     );

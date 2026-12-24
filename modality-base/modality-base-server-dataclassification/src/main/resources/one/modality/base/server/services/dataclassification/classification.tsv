@@ -422,6 +422,7 @@ spare_owner_row_backup	*	yes	REVIEW	REVIEW	truncated	operational backup, raw pre
 v0011_kbs2_link_backup	*	yes	REVIEW	REVIEW	truncated	operational backup, raw pre-migration PII
 v0012_kbs2_link_backup	*	yes	REVIEW	REVIEW	truncated	operational backup, raw pre-migration PII
 v0013_kbs2_link_backup	*	yes	REVIEW	REVIEW	truncated	operational backup, raw pre-migration PII
+household_note	*	yes	REVIEW	no	truncated	the household team's own notes on rooms (V0201): free text typed on a shared tablet; the pages ask for no guest name and no health detail, but nothing can prevent one, and a staging copy has no use for production's
 filter	*	no	no	no	not-pii	saved back-office filters (DSQL fragments; review if operators embed names)
 issue	*	no	no	no	not-pii	support issue presets
 item	*	no	no	no	not-pii	catalogue, incl. lay_allowed and ordained_allowed (V0162: booleans about the item, who it is open to) and display_only (V0195: boolean, shown on the program and never booked)
@@ -460,6 +461,8 @@ pool	*	no	no	no	not-pii	allocation config
 pool_allocation	*	no	no	no	not-pii	ids only
 rate	*	no	no	no	not-pii	pricing config
 resource	*	no	no	no	not-pii	room config, incl. setup_beds and setup_date (V0142: the beds a room is set up with, and when — never who)
+resource	door_code	no	no	yes	anonymised	the code that opens the room's door (V0199), nulled; about a door, not a person, but a live credential to a bedroom. This row stands beside the table's '*' row, which would admit it silently
+resource	needs_key	no	no	no	unlisted	V0199 (boolean): whether the room is opened with a key; the anonymiser leaves it
 role	*	no	no	no	not-pii	reference
 role_attribution	*	no	no	no	not-pii	ids only
 scheduled_boundary	*	no	no	no	not-pii	scheduling config

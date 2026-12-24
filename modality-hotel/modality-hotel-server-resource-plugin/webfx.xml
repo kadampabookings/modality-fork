@@ -3,7 +3,10 @@
 
     <!-- Deleting a room, with its configurations and the allocation rules naming either, as an endpoint rather than
          as SQL the back office sends (front-office write-authorization plan, step 1). It keeps the
-         modality/service/resource address it will carry into a resource service later. -->
+         modality/service/resource address it will carry into a resource service later.
+         Beside it, the door codes and keys of a centre's rooms (V0199), which no DQL statement can reach,
+         and the household team's endpoints: its notes on rooms (V0201), as unreachable, and which guests stay on from
+         one booking to the next. -->
 
     <exported-packages>
         <source-packages/>
@@ -20,7 +23,13 @@
     </dependencies>
 
     <providers>
+        <provider interface="dev.webfx.stack.com.bus.call.spi.BusCallEndpoint">one.modality.hotel.server.resource.AddHouseholdNoteEndpoint</provider>
         <provider interface="dev.webfx.stack.com.bus.call.spi.BusCallEndpoint">one.modality.hotel.server.resource.DeleteRoomEndpoint</provider>
+        <provider interface="dev.webfx.stack.com.bus.call.spi.BusCallEndpoint">one.modality.hotel.server.resource.LoadHouseholdNotesEndpoint</provider>
+        <provider interface="dev.webfx.stack.com.bus.call.spi.BusCallEndpoint">one.modality.hotel.server.resource.LoadRoomAccessEndpoint</provider>
+        <provider interface="dev.webfx.stack.com.bus.call.spi.BusCallEndpoint">one.modality.hotel.server.resource.LoadSameGuestsEndpoint</provider>
+        <provider interface="dev.webfx.stack.com.bus.call.spi.BusCallEndpoint">one.modality.hotel.server.resource.RemoveHouseholdNoteEndpoint</provider>
+        <provider interface="dev.webfx.stack.com.bus.call.spi.BusCallEndpoint">one.modality.hotel.server.resource.SaveRoomAccessEndpoint</provider>
     </providers>
 
 </project>

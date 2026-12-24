@@ -234,6 +234,9 @@ final class ClientWriteSecrets {
         // passports again is a deliberate database change, not a switch any back-office client can flip. The one
         // client writer, the legacy recurring-events "add site", wrote the column's default (false) and no longer does.
         denyColumn("site", "asks_for_passport");
+        // The code of a room's door (V0199): written by SaveRoomAccessEndpoint alone, which asks for Rooms set-up at the
+        // centre that owns the room. In no domain model either, so a refusal here means somebody added it.
+        denyColumn("resource", "door_code");
         // The account change log (decided 2026-12-12, flagged four times by the write sweep). person_account_move records
         // every move of a person between accounts and whether they owned the one they left — the trail a support or
         // data-protection question about "why can this account see that person" is answered from. A trigger on person

@@ -4,6 +4,7 @@ module modality.hotel.server.resource.plugin {
 
     // Direct dependencies modules
     requires modality.crm.server.authn.gateway.shared;
+    requires webfx.platform.ast;
     requires webfx.platform.async;
     requires webfx.platform.console;
     requires webfx.platform.util;
@@ -17,6 +18,6 @@ module modality.hotel.server.resource.plugin {
     exports one.modality.hotel.server.resource;
 
     // Provided services
-    provides dev.webfx.stack.com.bus.call.spi.BusCallEndpoint with one.modality.hotel.server.resource.DeleteRoomEndpoint;
+    provides dev.webfx.stack.com.bus.call.spi.BusCallEndpoint with one.modality.hotel.server.resource.AddHouseholdNoteEndpoint, one.modality.hotel.server.resource.DeleteRoomEndpoint, one.modality.hotel.server.resource.LoadHouseholdNotesEndpoint, one.modality.hotel.server.resource.LoadRoomAccessEndpoint, one.modality.hotel.server.resource.LoadSameGuestsEndpoint, one.modality.hotel.server.resource.RemoveHouseholdNoteEndpoint, one.modality.hotel.server.resource.SaveRoomAccessEndpoint;
 
 }
