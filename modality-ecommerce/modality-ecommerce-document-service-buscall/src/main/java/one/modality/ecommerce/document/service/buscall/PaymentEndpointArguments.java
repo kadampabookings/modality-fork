@@ -14,8 +14,8 @@ import dev.webfx.platform.async.Future;
  *
  * <p><b>Authentication decision</b> (docs/security/README.md): these endpoints check the shape only. Who may call is
  * the server provider's, before it reads anything: a verified back-office session of a person of their own, holding
- * RecordPayments (DeletePayments to delete) in the organisation and event that own the booking. Enforcing from the
- * first deploy: there is no existing caller to break.
+ * RecordPayments (RecordRefunds for a negative amount, DeletePayments to delete) in the organisation and event that own
+ * the booking. Enforcing from the first deploy: there is no existing caller to break.
  *
  * @author Claude Code
  */

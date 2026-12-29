@@ -117,14 +117,16 @@ public final class DocumentService {
     /*
      * Payments entered by the back office on a booking (KBS2's "Add a payment", "Add a transfer", "Edit…", "Delete…").
      * No client may write money_transfer, so these are the only way staff record one. The server checks a verified
-     * back office, the RecordPayments (or DeletePayments) operation in the organisation and event that own the
-     * booking, that the event's accounts are still open, and — for an edit or a delete — that the payment is the
-     * booking's own and one staff entered by hand. It chooses the date and the money accounts and writes the
-     * booking's history. Design: docs/design/registration-bookings-payments.md (aggregate repo).
+     * back office, the operation the act needs in the organisation and event that own the booking — RecordPayments,
+     * RecordRefunds for a negative amount, DeletePayments — that the event's accounts are still open, and — for an edit
+     * or a delete — that the payment is the booking's own and one staff entered by hand. It chooses the date and the
+     * money accounts and writes the booking's history. Design: docs/design/registration-bookings-payments.md
+     * (aggregate repo).
      */
 
     /**
-     * Records a payment — or, with a negative amount, a refund made elsewhere — on a booking.
+     * Records a payment — or, with a negative amount, a refund made elsewhere — on a booking. A payment requires
+     * RecordPayments; a refund requires RecordRefunds, and not RecordPayments as well.
      *
      * @param methodId       1 Cash, 2 Cheque, 3 Credit card, 4 Bank transfer, 5 Online (a refund made at the gateway)
      * @param amount         minor units, non-zero
@@ -141,7 +143,7 @@ public final class DocumentService {
 
     /**
      * Moves {@code amount} (minor units, positive) paid on one booking to another booking of the same organisation:
-     * a Contra transfer with one row on each.
+     * a Contra transfer with one row on each. Requires RecordPayments on both.
      *
      * @return the transfer's id
      */
@@ -152,6 +154,8 @@ public final class DocumentService {
     /**
      * Corrects the method, amount, contactless flag, reference and comment of a payment staff entered by hand on
      * this booking. Refused for a gateway's payment, a verified one, one in a batch or on a statement, and a transfer.
+     * Requires RecordPayments when the amount is positive before and after, RecordRefunds when it is negative before and
+     * after, and both when the edit turns a payment into a refund or a refund into a payment.
      *
      * @return true
      */

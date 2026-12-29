@@ -5,6 +5,9 @@ import dev.webfx.stack.session.state.StateAccessor;
 import one.modality.ecommerce.document.service.spi.impl.server.BookingPayments.Booking;
 import one.modality.ecommerce.document.service.spi.impl.server.BookingPayments.Payment;
 
+import java.util.List;
+import java.util.Set;
+
 /**
  * Check for {@link BookingPayments} — the payments the back office enters on a booking.
  *
@@ -32,6 +35,7 @@ public class BookingPaymentsCheck {
             String who = state == claimedOnly ? "a client-claimed back office" : state == empty ? "an empty state"
                 : state == null ? "no state" : "a verified audience with no principal";
             check(who + " cannot record", refused(BookingPayments.record(state, 1, 1, 100, false, null, null, false)));
+            check(who + " cannot record a refund", refused(BookingPayments.record(state, 1, 1, -100, false, null, null, false)));
             check(who + " cannot transfer", refused(BookingPayments.transfer(state, 1, 2, 100, null)));
             check(who + " cannot edit", refused(BookingPayments.edit(state, 1, 1, 1, 100, false, null, null)));
             check(who + " cannot delete", refused(BookingPayments.delete(state, 1, 1, null)));
@@ -50,6 +54,35 @@ public class BookingPaymentsCheck {
         check("the ceiling itself is read", BookingPayments.signedAmount(BookingPayments.MAX_AMOUNT) != null);
         check("a digit string is refused", BookingPayments.signedAmount("100") == null);
         check("null is refused", BookingPayments.signedAmount(null) == null);
+
+        // ── A refund has its own right (V0204) ──
+        check("the right's code is the migration's", "RecordRefunds".equals(BookingPayments.RECORD_REFUNDS));
+        check("recording a payment asks RecordPayments", "RecordPayments".equals(BookingPayments.operationFor(1)));
+        check("recording a refund asks RecordRefunds", "RecordRefunds".equals(BookingPayments.operationFor(-1)));
+        check("the ceilings ask the right of their sign", "RecordPayments".equals(BookingPayments.operationFor(BookingPayments.MAX_AMOUNT))
+            && "RecordRefunds".equals(BookingPayments.operationFor(-BookingPayments.MAX_AMOUNT)));
+        Set<String> desk = Set.of("RecordPayments"), refunds = Set.of("RecordRefunds"), both = Set.of("RecordPayments", "RecordRefunds"),
+            deleter = Set.of("DeletePayments");
+        check("RecordPayments alone records a payment, not a refund", mayRecord(desk, 100) && !mayRecord(desk, -100));
+        check("RecordRefunds alone records a refund, not a payment", mayRecord(refunds, -100) && !mayRecord(refunds, 100));
+        check("both record either", mayRecord(both, 100) && mayRecord(both, -100));
+        check("DeletePayments records neither", !mayRecord(deleter, 100) && !mayRecord(deleter, -100));
+        check("an edit that stays a payment asks RecordPayments alone", List.of("RecordPayments").equals(BookingPayments.operationsForEdit(500, 700)));
+        check("an edit that stays a refund asks RecordRefunds alone", List.of("RecordRefunds").equals(BookingPayments.operationsForEdit(-500, -700)));
+        check("RecordPayments alone corrects a payment", mayEdit(desk, 500, 700));
+        check("RecordPayments alone cannot touch a refund", !mayEdit(desk, -500, -700) && !mayEdit(desk, -500, -500));
+        check("RecordPayments alone cannot turn a payment into a refund", !mayEdit(desk, 500, -500));
+        check("RecordPayments alone cannot turn a refund into a payment", !mayEdit(desk, -500, 500));
+        check("RecordRefunds alone corrects a refund", mayEdit(refunds, -500, -700));
+        check("RecordRefunds alone cannot touch a payment", !mayEdit(refunds, 500, 700));
+        check("RecordRefunds alone cannot turn a payment into a refund", !mayEdit(refunds, 500, -500));
+        check("RecordRefunds alone cannot turn a refund into a payment", !mayEdit(refunds, -500, 500));
+        check("both cross the sign either way", mayEdit(both, 500, -500) && mayEdit(both, -500, 500));
+        check("DeletePayments edits nothing", !mayEdit(deleter, 500, 700) && !mayEdit(deleter, -500, -700));
+        check("a stored zero is a payment", mayEdit(desk, 0, 100) && !mayEdit(refunds, 0, 100)
+            && !mayEdit(desk, 0, -100) && !mayEdit(refunds, 0, -100) && mayEdit(both, 0, -100));
+        check("a new zero never gets as far as a right", BookingPayments.signedAmount(0) == null && BookingPayments.signedAmount(-0.0) == null);
+        check("no edit asks nothing", !BookingPayments.operationsForEdit(0, 0).isEmpty());
 
         // ── Text ──
         check("null text is allowed", BookingPayments.isOptionalText(null, 10));
@@ -174,6 +207,16 @@ public class BookingPaymentsCheck {
         System.out.println(pass + " passed, " + fail + " failed");
         if (fail > 0)
             System.exit(1);
+    }
+
+    /** Whether somebody holding exactly {@code held} may record {@code amount}. */
+    private static boolean mayRecord(Set<String> held, int amount) {
+        return held.contains(BookingPayments.operationFor(amount));
+    }
+
+    /** Whether somebody holding exactly {@code held} may edit a payment of {@code stored} into {@code value}. */
+    private static boolean mayEdit(Set<String> held, int stored, int value) {
+        return held.containsAll(BookingPayments.operationsForEdit(stored, value));
     }
 
     private static Payment payment(int method, boolean gateway, boolean verified, boolean batched, boolean receipts,

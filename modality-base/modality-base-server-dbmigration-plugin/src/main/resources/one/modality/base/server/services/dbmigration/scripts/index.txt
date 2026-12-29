@@ -199,3 +199,4 @@ V0199__room_door_code_and_key.sql
 V0200__clear_door_code_when_room_changes_centre.sql
 V0201__household_note.sql
 V0202__route_to_household_rounds.sql
+V0204__record_refunds_operation.sql
