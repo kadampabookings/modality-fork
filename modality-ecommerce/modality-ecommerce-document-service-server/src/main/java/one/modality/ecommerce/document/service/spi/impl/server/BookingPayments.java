@@ -22,6 +22,7 @@ import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 /**
@@ -41,7 +42,8 @@ import java.util.function.Supplier;
  *   <li>the shape and the values — a known method, an amount in range, no card number in the free text — refused,
  *       never defaulted;</li>
  *   <li>the booking is read, and the operation asked for in the organisation and event that OWN it — never one
- *       the call names. A transfer asks for it on both bookings;</li>
+ *       the call names. A transfer asks for it on both bookings. Which operation follows the amount's sign: a refund
+ *       has a right of its own ({@link #operationFor}, {@link #operationsForEdit});</li>
  *   <li>the booking's event is still open: a payment on a RECONCILED, FINALISED or ARCHIVED event would move
  *       accounts somebody has already closed;</li>
  *   <li>for an edit or a delete, the payment must belong to the booking named and be one staff entered by hand:
@@ -62,14 +64,19 @@ import java.util.function.Supplier;
  *
  * <p><b>A refund is a negative payment</b>, as staff record them today (1,883 negative Online payments and 101
  * negative manual ones on staging in two years; the {@code refund} flag is never set). Nothing here moves money:
- * it records money that moved elsewhere.
+ * it records money that moved elsewhere. Since V0204 it asks RecordRefunds, not RecordPayments: who takes payments
+ * and who gives money back may be different people. A transfer's negative row is not a refund — the money stays with
+ * the organisation — so a transfer asks RecordPayments alone.
  *
  * @author Claude Code
  */
 final class BookingPayments {
 
-    /** Recording a payment or a refund, transferring between bookings, correcting a hand-entered payment (V0184). */
+    /** Recording a payment, transferring between bookings, correcting a hand-entered payment (V0184). Not a refund. */
     static final String RECORD_PAYMENTS = "RecordPayments";
+
+    /** Recording a refund — a negative amount — and correcting one (V0204) — granted to nobody by default. */
+    static final String RECORD_REFUNDS = "RecordRefunds";
 
     /** Changing a booking (V0138) — asked as well when a payment also marks the booking arrived. */
     static final String SUBMIT_BOOKINGS = "SubmitBookings";
@@ -248,7 +255,9 @@ final class BookingPayments {
     // ── Record ─────────────────────────────────────────────────────────────────────────────────────────────────
 
     /**
-     * Records a payment — or, with a negative amount, a refund — on a booking.
+     * Records a payment — or, with a negative amount, a refund — on a booking. The amount's sign decides the right
+     * asked, one or the other ({@link #operationFor}): a caller who may only record refunds records no payment, and
+     * the reverse.
      *
      * @return the new payment's id
      */
@@ -270,9 +279,10 @@ final class BookingPayments {
             return Future.failedFuture(CARD_NUMBER);
         Object callerUserId = StateAccessor.getUserId(callerState);
         return readBooking(document).compose(booking -> booking == null ? RouteAccessGuard.refused()
-            : RouteAccessGuard.whenCallerHoldsOperation(callerState, RECORD_PAYMENTS, booking.organizationId(), booking.eventId(),
+            : RouteAccessGuard.whenCallerHoldsOperation(callerState, operationFor(value), booking.organizationId(), booking.eventId(),
                 // Marking arrived changes the booking, not the money: it asks the booking right too, so RecordPayments
-                // granted on its own (V0184 grants it only with SubmitBookings, an administrator might not) cannot.
+                // granted on its own (V0184 grants it only with SubmitBookings, an administrator might not), or
+                // RecordRefunds, cannot.
                 () -> !arrived ? Future.succeededFuture(true)
                     : RouteAccessGuard.whenCallerHoldsOperation(callerState, SUBMIT_BOOKINGS, booking.organizationId(), booking.eventId(),
                         () -> Future.succeededFuture(true))).compose(allowed -> booking.eventClosed() ? Future.failedFuture(EVENT_CLOSED)
@@ -389,6 +399,10 @@ final class BookingPayments {
      * date, the accounts and the settled flags are not changeable here — the date moves account balances and
      * statements, and the accounts follow the method ({@code autoset_accounts} re-picks them when it changes).
      *
+     * <p>The rights asked follow the amount as stored and the new one ({@link #operationsForEdit}). The write happens
+     * only while the amount is still the one read ({@link #EDIT_SQL}, {@code $9}), so a sign changed in between by
+     * somebody else cannot slip an edit past the right it was judged on.
+     *
      * @return true
      */
     static Future<Object> edit(Object callerState, Object documentId, Object moneyTransferId, Object methodId, Object amount,
@@ -407,7 +421,7 @@ final class BookingPayments {
         if (containsCardNumber(ref) || containsCardNumber(note))
             return Future.failedFuture(CARD_NUMBER);
         Object callerUserId = StateAccessor.getUserId(callerState);
-        return forPaymentOf(callerState, RECORD_PAYMENTS, document, paymentId, (booking, payment) -> {
+        return forPaymentOf(callerState, payment -> operationsForEdit(payment.amount(), value), document, paymentId, (booking, payment) -> {
             if (payment.isTransferRow() || notChangeableReason(payment) != null)
                 return Future.failedFuture(NOT_CHANGEABLE);
             // Nothing becomes Online by an edit: Online is the gateway's account, and a refund entered as cash, card or bank
@@ -449,7 +463,7 @@ final class BookingPayments {
             return Future.failedFuture(CARD_NUMBER);
         String reason = note == null ? "" : " — " + note;
         Object callerUserId = StateAccessor.getUserId(callerState);
-        return forPaymentOf(callerState, DELETE_PAYMENTS, document, paymentId, (booking, payment) -> {
+        return forPaymentOf(callerState, payment -> List.of(DELETE_PAYMENTS), document, paymentId, (booking, payment) -> {
             if (payment.isTransferRow())
                 return deleteTransfer(callerState, callerUserId, callerPersonId, booking, payment, reason);
             if (notChangeableReason(payment) != null)
@@ -517,20 +531,49 @@ final class BookingPayments {
 
     /**
      * Reads the booking and the payment, refuses unless the payment is the booking's own — a payment id alone is
-     * never enough — and the caller holds {@code operation} where the booking is owned, then refuses a closed
-     * event, and only then hands both to {@code action}.
+     * never enough — and the caller holds every one of the {@code operations} this payment asks where the booking is
+     * owned, then refuses a closed event, and only then hands both to {@code action}.
      */
-    private static Future<Object> forPaymentOf(Object callerState, String operation, Integer documentId, Integer paymentId,
-                                               ForPayment action) {
+    private static Future<Object> forPaymentOf(Object callerState, Function<Payment, List<String>> operations, Integer documentId,
+                                               Integer paymentId, ForPayment action) {
         return readBooking(documentId).compose(booking -> booking == null ? RouteAccessGuard.refused()
             : readPayment(paymentId).compose(payment -> {
                 if (payment == null || payment.documentId() == null || !sameKey(payment.documentId(), booking.id())) {
                     Console.log(LOG_PREFIX + "Refused: payment " + paymentId + " is not of document " + documentId);
                     return RouteAccessGuard.refused();
                 }
-                return RouteAccessGuard.whenCallerHoldsOperation(callerState, operation, booking.organizationId(), booking.eventId(),
+                return whenCallerHoldsEach(callerState, operations.apply(payment), booking,
                     () -> booking.eventClosed() ? Future.failedFuture(EVENT_CLOSED) : action.apply(booking, payment));
             }));
+    }
+
+    /** Runs {@code action} once the caller is shown to hold every operation where the booking is owned; none named refuses. */
+    private static Future<Object> whenCallerHoldsEach(Object callerState, List<String> operations, Booking booking,
+                                                      Supplier<Future<Object>> action) {
+        if (operations.isEmpty())
+            return RouteAccessGuard.refused();
+        List<String> others = operations.subList(1, operations.size());
+        return RouteAccessGuard.whenCallerHoldsOperation(callerState, operations.get(0), booking.organizationId(), booking.eventId(),
+            () -> others.isEmpty() ? action.get() : whenCallerHoldsEach(callerState, others, booking, action));
+    }
+
+    /**
+     * The right to record {@code amount}: RecordRefunds for a refund (negative), RecordPayments for anything else —
+     * never both, so that the people who do the refunds need not be able to record payments. Pure.
+     */
+    static String operationFor(int amount) {
+        return amount < 0 ? RECORD_REFUNDS : RECORD_PAYMENTS;
+    }
+
+    /**
+     * The rights to change a payment of {@code stored} into {@code value}: the one for each of the two amounts. That is
+     * one right while the sign stays, and BOTH when a payment becomes a refund or a refund a payment — with
+     * RecordRefunds alone enough there, its holder could record a refund and then edit it into the payment they may not
+     * record. A stored zero counts as a payment (a new one is refused by {@link #signedAmount}). Pure.
+     */
+    static List<String> operationsForEdit(int stored, int value) {
+        String before = operationFor(stored), after = operationFor(value);
+        return before.equals(after) ? List.of(after) : List.of(before, after);
     }
 
     /**
