@@ -383,7 +383,7 @@ authorization_role	*	no	no	no	not-pii	reference
 authorization_role_operation	*	no	no	no	not-pii	reference
 authorization_rule	*	no	no	no	not-pii	reference
 authorization_scope	*	no	no	no	not-pii	reference
-authorization_super_admin	*	no	no	no	not-pii	ids only
+authorization_super_admin	*	no	no	no	not-pii	ids, and whether the emails about sign-in devices are sent (V0205, a boolean)
 bank	*	no	no	no	not-pii	reference
 bank_system	*	no	no	no	not-pii	reference
 bank_system_account	*	no	no	no	not-pii	account config, no personal fields observed

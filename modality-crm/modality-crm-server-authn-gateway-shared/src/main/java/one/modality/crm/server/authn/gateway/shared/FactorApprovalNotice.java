@@ -34,6 +34,11 @@ import java.util.Locale;
  * the login was created — so a device nobody expected is noticed by the people who created the login. Nothing to
  * decide, so no IP address, place or phone number: only what identifies the member of staff.
  *
+ * <h3>Which super administrators</h3>
+ *
+ * <p>The platform ones who have not been switched off (V0205, Sign-in security page) — all of them when that leaves
+ * nobody. Switching the emails off changes no right: the requests stay on the dashboard, and each can still decide.
+ *
  * <h3>To the owner: a tripwire</h3>
  *
  * <p>Every new device, approved at once or not, tells its owner. If an attacker with the password added it, the owner
@@ -79,14 +84,22 @@ public final class FactorApprovalNotice {
         "  LEFT JOIN organization o ON o.id = p.organization_id" +
         " WHERE a.id = $1 ORDER BY p.removed, p.owner DESC, p.id LIMIT 1";
 
-    // Every PLATFORM super administrator except the requester's own account, with the address to write to: the login
-    // username, which IS an address the person controls, rather than the contact email anybody may have typed — or,
-    // for a back-office login account (V0187), its owner's email, which an administrator set when creating it.
-    // Platform only (V0167): they alone can approve, and the notice names a member of staff of any organization.
-    private static final String SUPER_ADMINS_SQL =
-        "SELECT DISTINCT public.account_mailbox(a.id) FROM authorization_super_admin s" +
+    // The PLATFORM super administrators to write to, except the requester's own account: those who receive these emails
+    // (V0205's switch on the Sign-in security page) — or every one of them when none of those can be written to, so
+    // that a waiting device is never announced to nobody. The address is the login username, which IS an address the
+    // person controls, rather than the contact email anybody may have typed — or, for a back-office login account
+    // (V0187), its owner's email, which an administrator set when creating it. Platform only (V0167): they alone can
+    // approve, and the notice names a member of staff of any organization.
+    static final String RECIPIENTS_SQL =
+        "WITH admins AS (" +
+        " SELECT public.account_mailbox(a.id) mailbox, bool_and(s.sign_in_device_emails) receives" +
+        "  FROM authorization_super_admin s" +
         "  JOIN person p ON p.id = s.super_admin_id JOIN frontend_account a ON a.id = p.frontend_account_id" +
-        " WHERE s.organization_id IS NULL AND p.removed IS NOT TRUE AND a.disabled IS NOT TRUE AND a.id <> $1";
+        " WHERE s.organization_id IS NULL AND p.removed IS NOT TRUE AND a.disabled IS NOT TRUE AND a.id <> $1" +
+        " GROUP BY a.id)," +
+        " reachable AS (SELECT mailbox, receives FROM admins WHERE btrim(mailbox) <> '')" +
+        " SELECT DISTINCT mailbox FROM reachable" +
+        "  WHERE receives OR NOT EXISTS (SELECT 1 FROM reachable WHERE receives)";
 
     private FactorApprovalNotice() {}
 
@@ -112,7 +125,7 @@ public final class FactorApprovalNotice {
             sends.add(send(mailbox, "A new sign-in device was added to your account",
                 ownerBody(device, when, request.isPending())));
             if (request.isPending())
-                sends.add(RawSql.query(SUPER_ADMINS_SQL, account).compose(admins -> {
+                sends.add(RawSql.query(RECIPIENTS_SQL, account).compose(admins -> {
                     List<Future<?>> adminSends = new ArrayList<>();
                     String body = approverBody(name.isEmpty() ? username : name, username, phone, organization, device,
                         authenticator, when, request);
@@ -122,7 +135,7 @@ public final class FactorApprovalNotice {
                     return Future.all(adminSends).mapEmpty();
                 }));
             else if (request.isNewLoginFirstDevice())
-                sends.add(RawSql.query(SUPER_ADMINS_SQL, account).compose(admins -> {
+                sends.add(RawSql.query(RECIPIENTS_SQL, account).compose(admins -> {
                     List<Future<?>> adminSends = new ArrayList<>();
                     String body = newLoginBody(name.isEmpty() ? username : name, username, organization, device, created, when);
                     for (int row = 0; row < admins.getRowCount(); row++)
