@@ -27,12 +27,14 @@ import static one.modality.crm.server.authn.gateway.totp.TotpCredentialStore.exe
 
 /**
  * The super administrators' Sign-in security page, server side: who is protected, who is signed in, the recent
- * decisions, and the two controls the rescue screen lacked — signing someone out, and blocking an account.
+ * decisions, the two controls the rescue screen lacked — signing someone out, and blocking an account — and who
+ * receives the emails about new devices.
  *
  * <p>Every call is dispatched by {@link ModalityTotpAuthenticationGateway} behind {@code requireSuperAdmin}, re-checked
  * on every call; the writes additionally need a session that presented a second factor ({@code USED_FACTOR}), a note,
  * and refuse the caller's own account — a session taken from a super administrator must not be able to free itself or
- * lock out the colleague who would notice. Each write leaves an audit row ({@code second_factor_reset} or
+ * lock out the colleague who would notice (the email switch needs no note and allows one's own account: see
+ * {@link #setDeviceEmails}). Each write leaves an audit row ({@code second_factor_reset} or
  * {@code account_sign_in_restriction}), which the activity list reads back.
  *
  * <p><b>Personal data.</b> Names, usernames and sign-in times, to super administrators only. A session carries no IP
@@ -107,7 +109,11 @@ final class SignInSecurityBoard {
         "  EXISTS (SELECT 1 FROM authorization_organization_user_access ua JOIN person xp ON xp.id = ua.user_id" +
         "          JOIN authorization_role_operation ro ON ro.role_id = ua.role_id WHERE xp.frontend_account_id = a.id" +
         "          AND (ro.operation_id IN (SELECT id FROM operation WHERE explicit_only)" +
-        "               OR ro.operation_group_id IN (SELECT o.group_id FROM operation o WHERE o.explicit_only)))" +
+        "               OR ro.operation_group_id IN (SELECT o.group_id FROM operation o WHERE o.explicit_only)))," +
+        // V0205: whether a PLATFORM super administrator receives the emails about other people's devices — NULL for
+        // everybody else. The rule of FactorApprovalNotice: one switched-off row of the account is enough
+        "  (SELECT bool_and(s.sign_in_device_emails) FROM authorization_super_admin s JOIN person sp ON sp.id = s.super_admin_id" +
+        "    WHERE s.organization_id IS NULL AND sp.frontend_account_id = a.id AND sp.removed IS NOT TRUE)" +
         " FROM frontend_account a " + PERSON_OF_ACCOUNT +
         " WHERE a.backoffice ORDER BY 4 DESC, 3, 2 LIMIT " + MAX_ROWS;
 
@@ -136,6 +142,22 @@ final class SignInSecurityBoard {
     private static final String AUDIT_SESSIONS_SQL =
         "INSERT INTO second_factor_reset (frontend_account_id, what, reset_by_person_id, note, sessions_revoked)" +
         " VALUES ($1, 'SESSIONS', $2, $3, $4) returning id";
+
+    // ---- who receives the emails about new devices (V0205) -------------------------------------------------------
+
+    // $1 = the account, $2 = receives them, $3 = who decided. One statement: the change and its record together, and a
+    // record only when something changed. Returns the account's platform rows — none: not a platform super administrator
+    static final String SET_DEVICE_EMAILS_SQL =
+        "with target as (" +
+        "  select s.id from authorization_super_admin s join person p on p.id = s.super_admin_id" +
+        "   where s.organization_id is null and p.frontend_account_id = $1 and p.removed is not true" +
+        "), changed as (" +
+        "  update authorization_super_admin set sign_in_device_emails = $2" +
+        "   where id in (select id from target) and sign_in_device_emails is distinct from $2 returning id" +
+        "), audited as (" +
+        "  insert into second_factor_reset (frontend_account_id, what, reset_by_person_id)" +
+        "  select $1, case when $2 then 'ALERTS_ON' else 'ALERTS_OFF' end, $3 where exists (select 1 from changed) returning id" +
+        ") select id from target";
 
     // ---- recent decisions ----------------------------------------------------------------------------------------
 
@@ -203,6 +225,8 @@ final class SignInSecurityBoard {
                 setDeadline(person, policy, string(result, row, 16));
                 person.set("autoApprovedDevices", longValue(result.getValue(row, 17)));
                 person.set("explicitOnlyRole", bool(result.getValue(row, 18)));
+                // Platform super administrators only: absent, the page offers no switch
+                setIfPresent(person, "deviceEmails", result.getValue(row, 19));
                 people.push(person);
             }
             AstObject reply = AST.createObject();
@@ -359,6 +383,25 @@ final class SignInSecurityBoard {
             return failure();
         return AccountSignInRestrictionStore.unblockAccount(target, approver.getUserPersonId(), checkedNote)
             .compose(lifted -> Boolean.TRUE.equals(lifted) ? Future.succeededFuture(replyWith("unblocked", true)) : failure());
+    }
+
+    /**
+     * Whether a platform super administrator receives the emails about other people's sign-in devices (V0205). One's
+     * own account is allowed, unlike the controls above: it changes no right, every change is on the activity list, and
+     * a request nobody would be told about is sent to every super administrator anyway (FactorApprovalNotice).
+     */
+    Future<String> setDeviceEmails(ModalityUserPrincipal approver, Object targetArgument, Boolean enabled) {
+        Object target = TotpCredentialStore.normaliseId(targetArgument);
+        if (target == null || enabled == null)
+            return failure();
+        Object approverPersonId = TotpCredentialStore.normaliseId(approver.getUserPersonId());
+        return executeRawSubmit(SET_DEVICE_EMAILS_SQL, target, enabled, approverPersonId).compose(result -> {
+            if (result.getGeneratedKeys() == null || result.getGeneratedKeys().length == 0)
+                return failure(); // not a platform super administrator
+            Console.log(LOG_PREFIX + "Super administrator person " + approverPersonId + " switched the sign-in device emails "
+                        + (enabled ? "on" : "off") + " for account " + target);
+            return Future.succeededFuture(replyWith("deviceEmails", enabled));
+        });
     }
 
     // ===== plumbing ================================================================================================
