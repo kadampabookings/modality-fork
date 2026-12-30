@@ -5,3 +5,4 @@ one.modality.hotel.server.resource.LoadRoomAccessEndpoint
 one.modality.hotel.server.resource.LoadSameGuestsEndpoint
 one.modality.hotel.server.resource.RemoveHouseholdNoteEndpoint
 one.modality.hotel.server.resource.SaveRoomAccessEndpoint
+one.modality.hotel.server.resource.SiteOccupancyEndpoint

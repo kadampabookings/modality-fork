@@ -6,7 +6,8 @@
          modality/service/resource address it will carry into a resource service later.
          Beside it, the door codes and keys of a centre's rooms (V0199), which no DQL statement can reach,
          and the household team's endpoints: its notes on rooms (V0201), as unreachable, and which guests stay on from
-         one booking to the next. -->
+         one booking to the next.
+         And who occupies a site's rooms, across organisations and without names, for hosted festivals. -->
 
     <exported-packages>
         <source-packages/>
@@ -30,6 +31,7 @@
         <provider interface="dev.webfx.stack.com.bus.call.spi.BusCallEndpoint">one.modality.hotel.server.resource.LoadSameGuestsEndpoint</provider>
         <provider interface="dev.webfx.stack.com.bus.call.spi.BusCallEndpoint">one.modality.hotel.server.resource.RemoveHouseholdNoteEndpoint</provider>
         <provider interface="dev.webfx.stack.com.bus.call.spi.BusCallEndpoint">one.modality.hotel.server.resource.SaveRoomAccessEndpoint</provider>
+        <provider interface="dev.webfx.stack.com.bus.call.spi.BusCallEndpoint">one.modality.hotel.server.resource.SiteOccupancyEndpoint</provider>
     </providers>
 
 </project>

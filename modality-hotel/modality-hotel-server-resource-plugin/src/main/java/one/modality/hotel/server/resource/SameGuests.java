@@ -84,7 +84,7 @@ final class SameGuests {
     }
 
     /** A date from what the wire carries, its year bounded: Java parses years PostgreSQL cannot store. */
-    private static LocalDate dateOf(Object value) {
+    static LocalDate dateOf(Object value) {
         LocalDate day = null;
         if (value instanceof LocalDate already)
             day = already;
