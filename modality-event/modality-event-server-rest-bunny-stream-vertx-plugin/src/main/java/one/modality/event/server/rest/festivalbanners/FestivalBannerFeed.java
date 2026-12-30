@@ -32,6 +32,8 @@ final class FestivalBannerFeed {
     static final String SITE = "https://api.kadampa.org";
 
     /** The feed's name for each of our shapes: 1473×675 and 1024×1024. */
+    /** The feed's own code of a language, where it is not ours: its Portuguese banners are the Brazilian ones. */
+    private static final Map<String, String> FEED_LANGUAGES = Map.of("pt", "br");
     private static final Map<String, String> FEED_SIZES =
         Map.of(FestivalBanner.WIDE, "largerectangle", FestivalBanner.SQUARE, "square");
 
@@ -90,7 +92,7 @@ final class FestivalBannerFeed {
     }
 
     static String feedPath(String language, String shape) {
-        return "/api/festivals-" + language + "-" + FEED_SIZES.get(shape) + ".json";
+        return "/api/festivals-" + FEED_LANGUAGES.getOrDefault(language, language) + "-" + FEED_SIZES.get(shape) + ".json";
     }
 
     /** The festivals of the feed's files, leaving out any entry that is not one or has no English images. */

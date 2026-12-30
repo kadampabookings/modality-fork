@@ -131,6 +131,9 @@ public class FestivalBannersCheck {
         check("a read-only session may not publish", refusal.equals(ThreadLocalStateHolder.runWithState(
             StateAccessor.createUserIdState("device"), () -> call(new PublishFestivalBannersEndpoint()))));
 
+        check("Portuguese is read from the feed's Brazilian files", FestivalBannerFeed.feedPath("pt", "square").equals("/api/festivals-br-square.json")
+            && FestivalBannerFeed.feedPath("es", "square").equals("/api/festivals-es-square.json"));
+
         // What a request may be
         for (String bad : new String[] { "", "[]", "{}", request(), "not json", request("null"), request("{\"season\":\"spring\"}"),
             request(festival("winter", 2027, "2027-01-02", "2027-01-05", "2027-01-01")),
