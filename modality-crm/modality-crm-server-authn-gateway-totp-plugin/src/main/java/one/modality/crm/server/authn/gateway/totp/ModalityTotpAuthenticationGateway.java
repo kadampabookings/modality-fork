@@ -59,6 +59,7 @@ import one.modality.crm.shared.services.authn.EndSessionsCredentials;
 import one.modality.crm.shared.services.authn.ListLiveSessionsCredentials;
 import one.modality.crm.shared.services.authn.ListSecurityEventsCredentials;
 import one.modality.crm.shared.services.authn.ListSignInRosterCredentials;
+import one.modality.crm.shared.services.authn.SetDeviceEmailsCredentials;
 import one.modality.crm.shared.services.authn.UnblockAccountCredentials;
 import one.modality.crm.shared.services.authn.ProveExistingFactorCredentials;
 import one.modality.crm.shared.services.authn.RegenerateTotpBackupCodesCredentials;
@@ -426,14 +427,15 @@ public final class ModalityTotpAuthenticationGateway implements ServerAuthentica
                || isSignInSecurityOperation(updateCredentialsArgument);
     }
 
-    /** The super administrators' Sign-in security page (SignInSecurityBoard): its reads and its two controls. */
+    /** The super administrators' Sign-in security page (SignInSecurityBoard): its reads and its controls. */
     private static boolean isSignInSecurityOperation(Object updateCredentialsArgument) {
         return updateCredentialsArgument instanceof ListSignInRosterCredentials
                || updateCredentialsArgument instanceof ListLiveSessionsCredentials
                || updateCredentialsArgument instanceof ListSecurityEventsCredentials
                || updateCredentialsArgument instanceof EndSessionsCredentials
                || updateCredentialsArgument instanceof BlockAccountCredentials
-               || updateCredentialsArgument instanceof UnblockAccountCredentials;
+               || updateCredentialsArgument instanceof UnblockAccountCredentials
+               || updateCredentialsArgument instanceof SetDeviceEmailsCredentials;
     }
 
     @Override
@@ -540,6 +542,11 @@ public final class ModalityTotpAuthenticationGateway implements ServerAuthentica
             return requireSuperAdmin(principal).compose(standing -> standing != ApproverStanding.USED_FACTOR
                 ? notPermittedWithoutFactor()
                 : securityBoard.unblock(principal, accountId, cred.accountId(), cred.note()));
+        // Who hears about new devices is part of the approval's safety: same session rule as the decisions themselves
+        if (updateCredentialsArgument instanceof SetDeviceEmailsCredentials cred)
+            return requireSuperAdmin(principal).compose(standing -> standing != ApproverStanding.USED_FACTOR
+                ? notPermittedWithoutFactor()
+                : securityBoard.setDeviceEmails(principal, cred.accountId(), cred.enabled()));
         // Unreachable while acceptsUpdateCredentialsArgument and this chain list the same types —
         // this arm is what keeps a future type from becoming a ClassCastException
         return enrolmentFailure();

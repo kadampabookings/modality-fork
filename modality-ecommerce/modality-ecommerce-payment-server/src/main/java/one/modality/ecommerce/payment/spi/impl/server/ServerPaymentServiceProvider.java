@@ -513,8 +513,8 @@ public final class ServerPaymentServiceProvider implements PaymentServiceProvide
     }
 
     /**
-     * Whether a caller naming a payment to complete or cancel must prove it started it. Watching first (false): a
-     * caller without a valid token is logged "WOULD REFUSE" and served; true refuses it.
+     * Whether a caller naming a payment to complete or cancel must prove it started it. True: a caller without a
+     * valid token is refused; false only logs "WOULD REFUSE" and serves it.
      *
      * <p>Why it exists (2026-12-13): completePayment and cancelPayment took a MoneyTransfer id from the client and
      * checked only that the session was not a read-only support view — a caller with NO session passed. The id is
@@ -524,16 +524,16 @@ public final class ServerPaymentServiceProvider implements PaymentServiceProvide
      * where the caller is known to be the one paying, per payment, signed, expiring in a day, nothing stored. It
      * covers members, guests and the public resume-payment page alike, which an account-ownership check would not.
      *
-     * <p>Before switching to true: the census must show "WOULD REFUSE a payment" lines only from callers that are
-     * not real payers. Every current client sends the token (the React front office, the Java WebPaymentForm); an
-     * older cached front office does not, until it reloads. A NO_KEY reason means the server cannot sign at all —
-     * enforcing then would refuse every payer.
+     * <p>Watched in production from 2026-12-14 to 2026-12-29 without one refusal, then switched on. Every current
+     * client sends the token (the React front office, the Java WebPaymentForm); an older cached front office does
+     * not, until it reloads. A NO_KEY reason means the server cannot sign at all, and every payer is refused: switch
+     * back to false. PayPal's hosted page was not in use during the watch.
      */
-    static final boolean PAYMENT_TOKEN_ENFORCING = false;
+    static final boolean PAYMENT_TOKEN_ENFORCING = true;
 
     /**
-     * Whether a payment may only be started on bookings the caller can read. Watching first (false): the check runs
-     * beside the payment and logs "WOULD REFUSE a payment start"; true makes the payment wait for it and refuses.
+     * Whether a payment may only be started on bookings the caller can read. True: the payment waits for the check and
+     * is refused; false runs the check beside the payment and only logs "WOULD REFUSE a payment start".
      *
      * <p>Why (2026-12-13): the token above proves the caller STARTED a payment, not that the booking is theirs, and
      * initiatePayment took any booking id. So a stranger could start a payment on anyone's booking, and with the
@@ -548,10 +548,10 @@ public final class ServerPaymentServiceProvider implements PaymentServiceProvide
      * <p>"Can read" is decided exactly as a client's own read of that booking would be — the client query guard, the
      * caller's read scope and caller parameters, as ExecuteQueryMethodEndpoint applies them — so it covers a member's
      * own account, a guest's cart session (the pay-a-balance page), and staff on the events they are granted, and
-     * cannot drift from what those callers may see. Before switching to true: the census must show the "WOULD REFUSE a
-     * payment start" lines are not real payers.
+     * cannot drift from what those callers may see. Switched on 2026-12-29: from 16 December, when every guest form
+     * sent its cart, 12 guest and 157 signed-in bookings started a payment in production with no "WOULD REFUSE".
      */
-    static final boolean PAYMENT_START_SCOPE_ENFORCING = false;
+    static final boolean PAYMENT_START_SCOPE_ENFORCING = true;
 
     /**
      * Succeeds when the caller can read every booking it is paying for; otherwise logs and — only when enforcing —

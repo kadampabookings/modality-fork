@@ -154,8 +154,13 @@ final class RoomAccess {
 
     /** Whether the caller of {@code state} may open a screen at a centre; any failure is a no. */
     static Future<Boolean> mayReach(Object state, String route, Object organizationId) {
+        return mayReach(state, route, organizationId, null);
+    }
+
+    /** The same for a target owned by an event of that centre, which a grant for that event also reaches. */
+    static Future<Boolean> mayReach(Object state, String route, Object organizationId, Object eventId) {
         return ThreadLocalStateHolder.runWithState(state, () ->
-                RouteAccessGuard.whenCallerMayReach(route, organizationId, null, () -> Future.succeededFuture(true)))
+                RouteAccessGuard.whenCallerMayReach(route, organizationId, eventId, () -> Future.succeededFuture(true)))
             .recover(refusal -> Future.succeededFuture(false));
     }
 

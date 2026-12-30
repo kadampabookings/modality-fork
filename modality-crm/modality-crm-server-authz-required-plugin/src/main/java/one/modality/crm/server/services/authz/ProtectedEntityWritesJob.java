@@ -385,6 +385,9 @@ public final class ProtectedEntityWritesJob implements ApplicationJob {
         // And the columns only staff may read: every comment. A rule of the guard for the same reason as the
         // two above, and declared after them so a secret declared there is never loosened here (that throws).
         ClientReadStaffOnlyColumns.declare();
+        // And the functions a client's own statement may call: an allow-list, because a function reads what
+        // none of the rules above can see. Until this runs a client may call none, count() included.
+        ClientReadFunctions.declare();
         // And step 0 of the READ plan, the twin of the write inventory: learn what the clients read before
         // writing the rule that constrains the rest. Reads are the larger half of item 6 by exposure and the
         // half with no rule at all yet, so the inventory is what the rule will be written from.
