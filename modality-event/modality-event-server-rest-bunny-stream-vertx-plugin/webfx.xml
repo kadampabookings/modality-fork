@@ -28,6 +28,11 @@
         <provider interface="dev.webfx.platform.boot.spi.ApplicationModuleBooter">one.modality.event.server.rest.bunnyimage.BunnyImageRestService</provider>
         <provider interface="dev.webfx.stack.com.bus.call.spi.BusCallEndpoint">one.modality.event.server.rest.bunnyimage.PrepareImageUploadEndpoint</provider>
         <provider interface="dev.webfx.stack.com.bus.call.spi.BusCallEndpoint">one.modality.event.server.rest.bunnyimage.DeleteImageEndpoint</provider>
+        <!-- The festival banners of the front-office home page: what is published (public), and the import page's
+             preview and publish (platform super administrators). -->
+        <provider interface="dev.webfx.stack.com.bus.call.spi.BusCallEndpoint">one.modality.event.server.rest.festivalbanners.LoadFestivalBannersEndpoint</provider>
+        <provider interface="dev.webfx.stack.com.bus.call.spi.BusCallEndpoint">one.modality.event.server.rest.festivalbanners.PreviewFestivalBannersEndpoint</provider>
+        <provider interface="dev.webfx.stack.com.bus.call.spi.BusCallEndpoint">one.modality.event.server.rest.festivalbanners.PublishFestivalBannersEndpoint</provider>
         <!-- Video library work, moved off the unauthenticated /rest/videos/* routes, which were deleted
              on 2026-12-15 once production no longer served a back office that called them: the bus is where
              the caller exists, so each endpoint can ask RouteAccessGuard whether this one may reach /medias

@@ -242,6 +242,16 @@ public final class BunnyStorageClient {
         }
     }
 
+    /** The text of the file at {@code path}, read from the storage itself and not a CDN copy; null when there is none, "" when it is empty. */
+    public static Future<String> readText(Zone zone, String path) {
+        return Fetch.fetch(zone.storageUrl(path), new FetchOptions().setMethod("GET").setHeaders(headers(zone.password(), null).set("Accept", "*/*")))
+            .compose(response -> response.status() == 404 ? Future.succeededFuture((String) null)
+                : response.ok() ? response.text().map(text -> text == null ? "" : text)
+                : refusedPassword(zone, response.status())
+                    ? Future.failedFuture(new StorageException(BAD_API_KEY, "storage zone refused its own password"))
+                    : Future.failedFuture(new StorageException(UNAVAILABLE, "reading " + path + " answered " + response.status())));
+    }
+
     /** The entries of {@code folder} (no trailing slash needed); empty when the folder does not exist yet. */
     public static Future<List<Entry>> list(Zone zone, String folder) {
         String path = folder == null || folder.isEmpty() ? "" : folder + "/";
