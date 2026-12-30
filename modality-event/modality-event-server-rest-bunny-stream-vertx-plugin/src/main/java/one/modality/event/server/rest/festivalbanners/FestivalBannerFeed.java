@@ -44,6 +44,8 @@ final class FestivalBannerFeed {
     static final int MAX_IMAGE_BYTES = 5 * 1024 * 1024;
     private static final int CONNECT_TIMEOUT_MILLIS = 10_000;
     private static final long TIMEOUT_MILLIS = 30_000;
+    /** Says who is asking: the site's bot protection refuses unknown servers, and its webmaster can allow this name. */
+    private static final String USER_AGENT = "KBS3-FestivalBanners/1.0";
 
     private static volatile HttpClient httpClient;
 
@@ -157,7 +159,7 @@ final class FestivalBannerFeed {
     private static Future<byte[]> fetch(String path, int maxBytes) {
         Promise<byte[]> promise = Promise.promise();
         RequestOptions request = new RequestOptions().setMethod(HttpMethod.GET).setAbsoluteURI(SITE + path)
-            .setFollowRedirects(false);
+            .setFollowRedirects(false).putHeader("User-Agent", USER_AGENT);
         // Bounds the whole exchange: a body sent a byte at a time never goes idle
         long timer = VertxInstance.getVertx().setTimer(TIMEOUT_MILLIS, id -> promise.tryFail("timed out reading " + path));
         promise.future().onComplete(ar -> VertxInstance.getVertx().cancelTimer(timer));
@@ -172,7 +174,7 @@ final class FestivalBannerFeed {
                     if (status == 404)
                         promise.tryComplete(null);
                     else
-                        promise.tryFail(path + " answered " + status);
+                        promise.tryFail(path + " answered " + status + refusalReference(response.getHeader("cf-ray")));
                     return;
                 }
                 Buffer body = Buffer.buffer();
@@ -187,6 +189,11 @@ final class FestivalBannerFeed {
                 response.endHandler(end -> promise.tryComplete(body.getBytes()));
             });
         return promise.future();
+    }
+
+    /** Cloudflare's reference of the answer, by which the site's webmaster finds why it was refused; empty without one. */
+    private static String refusalReference(String cloudflareRay) {
+        return cloudflareRay != null && cloudflareRay.matches("[A-Za-z0-9-]{1,40}") ? " (Cloudflare ray " + cloudflareRay + ")" : "";
     }
 
     private static HttpClient client() {
