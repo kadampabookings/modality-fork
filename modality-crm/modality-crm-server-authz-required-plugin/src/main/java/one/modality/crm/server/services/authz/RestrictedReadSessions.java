@@ -47,12 +47,30 @@ final class RestrictedReadSessions {
      * {@code table.column}, in the database's own spelling. <b>Letters only, to start</b> (David's third
      * reading, 2026-12-30).
      *
-     * <p>The letter's TEXT is not here yet: {@code name}, the subjects, {@code content}, the five language
-     * bodies and the push titles and bodies. David measured them on the local copy (6,954 of 23,962 letters
-     * hold an email address, 87 different ones; phone numbers too) and accepted that as contact details
-     * already sent to participants. What has not been measured is whether any holds a secret (a door code, a
-     * meeting password, a tokened link), and a column is not listed on a guess. They go into
-     * {@link #ACCEPTED_CONTACT_DETAILS} and here once that count is in.
+     * <p><b>The letter's name and subjects are listed</b> (2026-12-31). Counted on staging, which keeps
+     * production's letter text as of the last refresh, over 23,962 letters: none holds an email address, a
+     * phone number, a link, or a password or code followed by a value. 1,505 names and subjects contain the
+     * word "password", as the name of what the letter is about.
+     *
+     * <p><b>The bodies are listed too</b> (Bruno, 2026-12-31): {@code content} and the five language bodies,
+     * as {@link #ACCEPTED_CONTACT_DETAILS}. The same count found what David's had (6,519 letters with an
+     * email address in {@code en}, 86 different addresses in all, phone numbers too), which he accepted as
+     * contact details already sent to participants. It also looked for secrets, and found three things, each
+     * decided:
+     * <ul>
+     * <li>33 letters (2017 to 2024, three centres) where a password word is followed by a literal value.
+     * They were passwords of temporary livestream pages that no longer exist; letters have not carried
+     * passwords since the front office streams. Nothing they open is left.</li>
+     * <li>3 letters with a link carrying {@code key=}: image links to googleusercontent.com, pasted from a
+     * document. Not a credential.</li>
+     * <li>7 letters with a door or key code followed by digits: one 3-digit key code (2022) and one 4-digit
+     * door code repeated in six letters of one centre's yearly event (2024, 2025, 2026). Accepted as already
+     * sent to every participant of those events. It is the one value here that may still open something.</li>
+     * </ul>
+     * The patterns are loose both ways; a code written in an unusual way is not counted.
+     *
+     * <p>Not listed either: the push titles and bodies and {@code push_url}. They are empty on staging, so
+     * nothing could be counted.
      *
      * <p>Never to be listed: {@code document_condition} (a DQL condition over bookings; one names a booking
      * reference) and {@code account_id} (the mail account, whose table holds credentials).
@@ -64,14 +82,23 @@ final class RestrictedReadSessions {
         "letter.active", "letter.automation_enabled", "letter.on_hold", "letter.applicable_to_in_person",
         "letter.applicable_to_online", "letter.suppresses_sending", "letter.kbs3",
         "letter.trigger_regenerate_mails",
+        // letter: what it is called and its subject lines. Text, counted clean (see above).
+        "letter.name", "letter.subject", "letter.subject_en", "letter.subject_de", "letter.subject_fr",
+        "letter.subject_es", "letter.subject_pt",
+        // letter: its bodies. Accepted contact details, see below.
+        "letter.content", "letter.en", "letter.de", "letter.fr", "letter.es", "letter.pt",
     };
 
     /**
      * Columns of {@link #COLUMNS} whose classification says personal data {@code yes}, listed all the same
      * because what they hold is contact details the organisation already sends out. Each with who accepted
-     * it and what was counted. Empty until the letter's text is listed.
+     * it and what was counted.
      */
     static final String[] ACCEPTED_CONTACT_DETAILS = {
+        // The letter bodies. Accepted by David (third reading, 2026-12-30: contact details already sent to
+        // participants) and listed by Bruno (2026-12-31) after the count for secrets above. Letters with an
+        // email address, on staging: en 6,519, fr 4,750, es 1,848, de 1,812, pt 1,796, content 248.
+        "letter.content", "letter.en", "letter.de", "letter.fr", "letter.es", "letter.pt",
     };
 
     /**
