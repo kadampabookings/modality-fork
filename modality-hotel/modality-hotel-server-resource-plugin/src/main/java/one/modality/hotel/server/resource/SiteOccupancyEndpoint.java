@@ -12,8 +12,8 @@ import dev.webfx.stack.com.bus.call.spi.AsyncFunctionBusCallEndpoint;
  * {@code {stays: [{roomId, configurationId, eventId, ref, firstNight, lastNight, people}]}}.
  *
  * <p>The caller must be able to reach {@code /registration} or {@code /household} in the organisation that owns the site,
- * or for the event; {@code /reception} is enough for a centre's own site. The rules, and why the read
- * crosses the read scope, are in {@link SiteOccupancy}.
+ * or for the event; {@code /reception} or {@code /rooms-setup} is enough for a centre's own site. The
+ * rules, and why the read crosses the read scope, are in {@link SiteOccupancy}.
  *
  * @author Claude Code
  */
