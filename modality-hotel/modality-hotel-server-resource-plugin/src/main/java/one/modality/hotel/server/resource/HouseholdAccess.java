@@ -8,7 +8,8 @@ import java.util.function.Supplier;
 
 /**
  * Who may use the household endpoints of a centre: whoever may open the Household pages there, or only the rounds
- * (V0202, the housekeeping team's shared tablet).
+ * (V0202, the housekeeping team's shared tablet). Registration and Reception show the rooms' cleaning status of today,
+ * so they may also ask what that status is worked out from, and nothing else of Household's: not its notes.
  *
  * @author Claude Code
  */
@@ -28,9 +29,24 @@ final class HouseholdAccess {
      * statement is reported as one rather than taken for a refusal.
      */
     static <T> Future<T> whenMayUse(int organizationId, Supplier<Future<T>> work) {
+        return whenMayReachAny(organizationId, work, HOUSEHOLD_ROUTE, ROUNDS_ROUTE);
+    }
+
+    /**
+     * The same for what a room's cleaning status is worked out from, which the rooms page and Reception show too. Only
+     * for a reply that says nothing about who the guests are.
+     */
+    static <T> Future<T> whenMaySeeCleaningStatus(int organizationId, Supplier<Future<T>> work) {
+        return whenMayReachAny(organizationId, work, HOUSEHOLD_ROUTE, ROUNDS_ROUTE, SiteOccupancy.REGISTRATION_ROUTE,
+            RoomAccess.RECEPTION_ROUTE);
+    }
+
+    /** Asks for the routes in turn, up to the first the caller holds at this centre. */
+    private static <T> Future<T> whenMayReachAny(int organizationId, Supplier<Future<T>> work, String... routes) {
         Object state = ThreadLocalStateHolder.getThreadLocalState();
-        return RoomAccess.mayReach(state, HOUSEHOLD_ROUTE, organizationId)
-            .compose(may -> may ? Future.succeededFuture(true) : RoomAccess.mayReach(state, ROUNDS_ROUTE, organizationId))
-            .compose(may -> may ? work.get() : RouteAccessGuard.refused());
+        Future<Boolean> asked = Future.succeededFuture(false);
+        for (String route : routes)
+            asked = asked.compose(may -> may ? Future.succeededFuture(true) : RoomAccess.mayReach(state, route, organizationId));
+        return asked.compose(may -> may ? work.get() : RouteAccessGuard.refused());
     }
 }
