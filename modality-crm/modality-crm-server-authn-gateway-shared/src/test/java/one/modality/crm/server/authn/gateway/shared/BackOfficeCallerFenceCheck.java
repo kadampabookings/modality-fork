@@ -88,6 +88,22 @@ public class BackOfficeCallerFenceCheck {
         check("a support view is refused",
               RouteAccessGuard.backOfficeCallerPersonId(supportView) == null);
 
+        // A restricted-read session (V0208) is a staff member's own, on a verified back-office token: every
+        // fence above lets it through. It is refused for what it is, and an ordinary device session is not.
+        Object restrictedRead = StateAccessor.setVerifiedBackoffice(
+            StateAccessor.setSessionFamilyId(
+                StateAccessor.setUserId(StateAccessor.createEmptyState(),
+                    ModalityUserPrincipal.forRestrictedReadDeviceLogin(42, 7)),
+                "family-1"), Boolean.TRUE);
+        check("a restricted-read session is refused",
+              RouteAccessGuard.backOfficeCallerPersonId(restrictedRead) == null);
+        Object ordinaryDevice = StateAccessor.setVerifiedBackoffice(
+            StateAccessor.setSessionFamilyId(
+                StateAccessor.setUserId(StateAccessor.createEmptyState(), ModalityUserPrincipal.forDeviceLogin(42, 7)),
+                "family-1"), Boolean.TRUE);
+        check("an ordinary device session is still let through",
+              Integer.valueOf(42).equals(RouteAccessGuard.backOfficeCallerPersonId(ordinaryDevice)));
+
         System.out.println(failures == 0 ? "ALL OK" : failures + " FAILURE(S)");
         if (failures > 0)
             System.exit(1);
