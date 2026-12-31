@@ -18,6 +18,7 @@ public final class ModalityUserPrincipal {
     private final Object userAccountId;
     private final Object supportAgentPersonId;
     private final boolean deviceLogin;
+    private final boolean restrictedRead;
 
     public ModalityUserPrincipal(Object userPersonId, Object userAccountId) {
         this(userPersonId, userAccountId, null);
@@ -40,15 +41,32 @@ public final class ModalityUserPrincipal {
      */
     public ModalityUserPrincipal(Object userPersonId, Object userAccountId, Object supportAgentPersonId,
                                  boolean deviceLogin) {
+        this(userPersonId, userAccountId, supportAgentPersonId, deviceLogin, false);
+    }
+
+    /**
+     * @param restrictedRead true when this device session is a <b>restricted-read</b> one. See
+     *                       {@link #isRestrictedRead()}. Kept only beside {@code deviceLogin}: a
+     *                       restricted-read principal that is not a device login does not exist, so the flag
+     *                       is dropped rather than believed when it arrives without the other.
+     */
+    public ModalityUserPrincipal(Object userPersonId, Object userAccountId, Object supportAgentPersonId,
+                                 boolean deviceLogin, boolean restrictedRead) {
         this.userPersonId = userPersonId;
         this.userAccountId = userAccountId;
         this.supportAgentPersonId = supportAgentPersonId;
         this.deviceLogin = deviceLogin;
+        this.restrictedRead = restrictedRead && deviceLogin;
     }
 
     /** A device-login principal for this account holder: the same person, a different kind of session. */
     public static ModalityUserPrincipal forDeviceLogin(Object userPersonId, Object userAccountId) {
         return new ModalityUserPrincipal(userPersonId, userAccountId, null, true);
+    }
+
+    /** A restricted-read device principal for this account holder. See {@link #isRestrictedRead()}. */
+    public static ModalityUserPrincipal forRestrictedReadDeviceLogin(Object userPersonId, Object userAccountId) {
+        return new ModalityUserPrincipal(userPersonId, userAccountId, null, true, true);
     }
 
     public Object getUserPersonId() {
@@ -94,6 +112,25 @@ public final class ModalityUserPrincipal {
     }
 
     /**
+     * True when this device session may read only what has been listed for it: a short list of
+     * configuration tables, column by column, and no row about a person or a booking.
+     *
+     * <p>It exists for a session whose answers leave the organisation (see
+     * {@code docs/security/no-personal-data-accounts.md} in the aggregate). The approver chooses it at
+     * approval and the server sets it; nothing a client sends can set or clear it, and a device session
+     * cannot renew itself, so a restricted-read session never becomes an ordinary one.
+     *
+     * <p><b>Not to be confused with {@code RestrictedPrincipalRegistry}</b>, whose "restricted" means "may
+     * not write". Every device login is restricted in that sense. This one narrows what it may READ.
+     *
+     * <p>It is part of equality, the hash and the serial codec for the reason {@code deviceLogin} is: left
+     * out of any of them, the restriction detaches from the session it restricts.
+     */
+    public boolean isRestrictedRead() {
+        return restrictedRead;
+    }
+
+    /**
      * A support view is deliberately NOT equal to the account holder's own session, and neither is a
      * device login.
      *
@@ -130,7 +167,8 @@ public final class ModalityUserPrincipal {
         return Numbers.identicalObjectsOrNumberValues(userPersonId, that.userPersonId)
                && Numbers.identicalObjectsOrNumberValues(userAccountId, that.userAccountId)
                && Numbers.identicalObjectsOrNumberValues(supportAgentPersonId, that.supportAgentPersonId)
-               && deviceLogin == that.deviceLogin;
+               && deviceLogin == that.deviceLogin
+               && restrictedRead == that.restrictedRead;
     }
 
     /**
@@ -139,7 +177,8 @@ public final class ModalityUserPrincipal {
      */
     @Override
     public int hashCode() {
-        return Objects.hash(canonicalId(userPersonId), canonicalId(userAccountId), canonicalId(supportAgentPersonId), deviceLogin);
+        return Objects.hash(canonicalId(userPersonId), canonicalId(userAccountId), canonicalId(supportAgentPersonId), deviceLogin,
+                            restrictedRead);
     }
 
     /** One representation per numeric value, so Integer 42, Byte 42 and Long 42 hash alike. */
@@ -180,6 +219,10 @@ public final class ModalityUserPrincipal {
         // record is the device_login_attempt row (V0181).
         if (deviceLogin)
             s.append(",deviceLogin=true");
+        // The same rule again: no lowercase "person=" in it. This is what names the session in the log of
+        // what a restricted-read session was answered.
+        if (restrictedRead)
+            s.append(",restrictedRead=true");
         return s.toString();
     }
 

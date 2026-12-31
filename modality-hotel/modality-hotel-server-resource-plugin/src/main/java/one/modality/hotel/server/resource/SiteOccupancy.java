@@ -42,7 +42,7 @@ final class SiteOccupancy {
     private SiteOccupancy() {
     }
 
-    /** The screens that show rooms with their guests; either is enough. */
+    /** The rooms page; {@link #mayReachRooms} says which other screens are enough. */
     static final String REGISTRATION_ROUTE = "/registration";
 
     /** NKT, whose festivals are the only events held at another organisation's centre (Bruno, 2026-12-30). */
@@ -189,11 +189,19 @@ final class SiteOccupancy {
         });
     }
 
-    /** Whether the caller may open Registration or Household for the target. Asked before the read, never around it. */
+    /**
+     * Whether the caller may open Registration or Household for the target, or, when it is the centre's own site, Reception,
+     * which shows today's rooms there, or Rooms set-up, which must know who is in a room before changing it. Neither has a
+     * use for a festival by its event. Asked before the read, never around it.
+     */
     private static Future<Boolean> mayReachRooms(Object state, Target target) {
         return RoomAccess.mayReach(state, REGISTRATION_ROUTE, target.organizationId(), target.eventId())
             .compose(may -> may ? Future.succeededFuture(true)
-                : RoomAccess.mayReach(state, HouseholdAccess.HOUSEHOLD_ROUTE, target.organizationId(), target.eventId()));
+                : RoomAccess.mayReach(state, HouseholdAccess.HOUSEHOLD_ROUTE, target.organizationId(), target.eventId()))
+            .compose(may -> may || target.eventId() != null ? Future.succeededFuture(may)
+                : RoomAccess.mayReach(state, RoomAccess.RECEPTION_ROUTE, target.organizationId()))
+            .compose(may -> may || target.eventId() != null ? Future.succeededFuture(may)
+                : RoomAccess.mayReach(state, RoomAccess.ROOMS_SETUP_ROUTE, target.organizationId()));
     }
 
     private static Future<Object> stays(Target target) {

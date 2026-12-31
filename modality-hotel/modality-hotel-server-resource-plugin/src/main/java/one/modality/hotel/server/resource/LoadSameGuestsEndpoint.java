@@ -3,14 +3,15 @@ package one.modality.hotel.server.resource;
 import dev.webfx.stack.com.bus.call.spi.AsyncFunctionBusCallEndpoint;
 
 /**
- * Tells which guests leaving a room are the ones arriving in it the same day, on another booking.
+ * Tells how many of the guests leaving a room are the ones arriving in it the same day, on another booking.
  *
- * <p>The caller must be able to reach {@code /household} or {@code /household/rounds} IN THAT CENTRE, on a session this
- * server established.
+ * <p>The caller must be able to reach {@code /household}, {@code /household/rounds}, {@code /registration} or
+ * {@code /reception} IN THAT CENTRE, on a session this server established: each of them shows the rooms' cleaning status,
+ * which would say "to clean" for a guest who stays on.
  *
  * <p>Argument: {@code [organizationId, fromDate, toDate]}, the arrival days, at most {@link SameGuests#MAX_WINDOW_DAYS} of
- * them. Reply: {@code {pairs: [{leavingLineId, arrivingLineId}]}}: booking-line ids, and nothing about who. See
- * {@link SameGuests}.
+ * them. Reply: {@code {staying: [{roomId, day, people}]}}: how many people stay on in a room that day, and nothing about
+ * who. See {@link SameGuests}.
  *
  * @author Claude Code
  */

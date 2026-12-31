@@ -5,6 +5,8 @@ import dev.webfx.platform.boot.spi.ApplicationJob;
 import dev.webfx.platform.conf.Config;
 import dev.webfx.platform.conf.ConfigLoader;
 import dev.webfx.stack.db.datasource.ConnectionDetails;
+import dev.webfx.stack.db.datasource.RestrictedReadConnection;
+import dev.webfx.stack.db.query.RestrictedReadRoleCheck;
 import dev.webfx.stack.db.datasource.DBMS;
 import dev.webfx.stack.db.datasource.DatabaseSslMode;
 import dev.webfx.stack.db.datasource.spi.simple.SimpleLocalDataSource;
@@ -70,6 +72,30 @@ public class ModalityLocalDataSourceInitializer implements ApplicationJob {
             Object dataSourceId = ModalityLocalDataSourceProvider.getModalityDataSourceId();
             DBMS dbms = DBMS.POSTGRES;
             ModalityLocalDataSourceProvider.setModalityDataSource(new SimpleLocalDataSource(dataSourceId, dbms, connectionDetails));
+
+            // 1b) The restricted-read role's own login, where one is configured: the same database, as a role
+            //     that may read a short list of columns and nothing else (see RestrictedReadConnection, and
+            //     docs/security/no-personal-data-accounts.md in the aggregate). Two keys, read but not declared,
+            //     for the reason sslMode gives below, and set only in the override@ file that holds the main
+            //     password. Absent, or with either one blank, there is no restricted-read connection: every
+            //     query stamped for it fails and no restricted-read session is minted. It never falls back to
+            //     the main login, and it is refused when it names the main user.
+            String restrictedUser = getNonBlankString(config, "restrictedReadUsername");
+            String restrictedPassword = getNonBlankString(config, "restrictedReadPassword");
+            if (restrictedUser != null && restrictedPassword != null) {
+                if (restrictedUser.equals(connectionDetails.getUsername()))
+                    log("❌ restrictedReadUsername names the main database user - ignored; a restricted-read"
+                        + " session would read everything");
+                else {
+                    RestrictedReadConnection.register(new ConnectionDetails(
+                        connectionDetails.getHost(), connectionDetails.getPort(), connectionDetails.getFilePath(),
+                        connectionDetails.getDatabaseName(), connectionDetails.getUrl(),
+                        restrictedUser, restrictedPassword, -1, -1,
+                        connectionDetails.getSslMode(), connectionDetails.getSslRootCertPath()));
+                    log("Restricted-read connection configured (its role is verified once the lists are declared)");
+                    RestrictedReadRoleCheck.verifyWhenBothKnown(dataSourceId);
+                }
+            }
 
             // 2) Warm the pool + query path with a trivial query, then release the readiness gate. A cheap
             //    "select 1" (not count(*), which would scan a large table and needlessly delay readiness)

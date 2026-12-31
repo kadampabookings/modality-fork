@@ -388,6 +388,9 @@ public final class ProtectedEntityWritesJob implements ApplicationJob {
         // And the functions a client's own statement may call: an allow-list, because a function reads what
         // none of the rules above can see. Until this runs a client may call none, count() included.
         ClientReadFunctions.declare();
+        // And what a restricted-read device session may reach: three allow-lists, declared last because the
+        // function list above is one of them. Until this runs no such session can be minted.
+        RestrictedReadSessions.declare();
         // And step 0 of the READ plan, the twin of the write inventory: learn what the clients read before
         // writing the rule that constrains the rest. Reads are the larger half of item 6 by exposure and the
         // half with no rule at all yet, so the inventory is what the rule will be written from.

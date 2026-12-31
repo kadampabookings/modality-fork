@@ -103,9 +103,13 @@ public final class PendingDeviceLoginStore {
      * @param backofficeRequested which arm the caller SAYS it wants. Recorded so the gateway can tell the
      *                        approver what was asked for; the audience actually minted comes from the
      *                        approving session and never from here
+     * @param restrictedReadRequested whether the caller asked for a restricted-read session. Unlike the arm
+     *                        above this one IS honoured when the approver may grant it, and it can only narrow:
+     *                        the gateway mints a restricted-read session for it or refuses, never an ordinary one
      * @param expiresAtMillis when this entry stops being approvable
      */
-    public record Pending(String runId, String ownerSessionId, boolean backofficeRequested, long expiresAtMillis) {
+    public record Pending(String runId, String ownerSessionId, boolean backofficeRequested,
+                          boolean restrictedReadRequested, long expiresAtMillis) {
 
         public boolean isExpired(long nowMillis) {
             return nowMillis >= expiresAtMillis;
@@ -117,11 +121,17 @@ public final class PendingDeviceLoginStore {
      * came up. Null is a refusal the caller reports as such, having created nothing.
      */
     public String register(String runId, String ownerSessionId, boolean backofficeRequested, long nowMillis) {
+        return register(runId, ownerSessionId, backofficeRequested, false, nowMillis);
+    }
+
+    public String register(String runId, String ownerSessionId, boolean backofficeRequested,
+                           boolean restrictedReadRequested, long nowMillis) {
         if (runId == null || ownerSessionId == null)
             return null; // a request we could not deliver to, or could not bind: not worth holding
         if (pendingByCode.size() >= MAX_PENDING)
             return null;
-        Pending entry = new Pending(runId, ownerSessionId, backofficeRequested, nowMillis + TTL_MILLIS);
+        Pending entry = new Pending(runId, ownerSessionId, backofficeRequested, restrictedReadRequested,
+                                    nowMillis + TTL_MILLIS);
         for (int attempt = 0; attempt < CODE_ATTEMPTS; attempt++) {
             String code = newCode();
             // putIfAbsent, so two requests racing on the same code cannot both believe they hold it.

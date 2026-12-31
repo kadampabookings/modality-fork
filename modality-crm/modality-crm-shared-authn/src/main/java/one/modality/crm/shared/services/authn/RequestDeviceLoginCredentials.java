@@ -25,5 +25,15 @@ package one.modality.crm.shared.services.authn;
  *
  * @author Claude Code
  */
-public record RequestDeviceLoginCredentials(boolean backoffice) {
+public record RequestDeviceLoginCredentials(boolean backoffice, boolean restrictedRead) {
+
+    /**
+     * An ordinary device login. {@code restrictedRead} asks instead for a session that may read only the
+     * configuration tables listed for it (see {@code ModalityUserPrincipal.isRestrictedRead()}). Like
+     * {@code backoffice} it is only a request: the approver sees it, and the server grants it only to an
+     * account allowed to approve one. It can never widen what is minted - asking for it gets less, or nothing.
+     */
+    public RequestDeviceLoginCredentials(boolean backoffice) {
+        this(backoffice, false);
+    }
 }

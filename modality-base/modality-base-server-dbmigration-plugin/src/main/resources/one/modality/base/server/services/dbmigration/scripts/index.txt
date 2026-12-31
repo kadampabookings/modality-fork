@@ -203,3 +203,5 @@ V0204__record_refunds_operation.sql
 V0205__super_admin_device_emails.sql
 V0206__fixed_site_and_venue_links.sql
 V0207__fixed_event_organization.sql
+V0208__restricted_read_device_login.sql
+V0209__room_set_up_in_use_not_deleted.sql

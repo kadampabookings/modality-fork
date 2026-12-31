@@ -8,9 +8,11 @@ import dev.webfx.platform.console.Console;
 import dev.webfx.platform.scheduler.Scheduler;
 import dev.webfx.stack.authn.UserClaims;
 import dev.webfx.stack.authn.server.gateway.spi.ServerAuthenticationGateway;
+import dev.webfx.stack.db.query.ClientReadDenyList;
 import dev.webfx.stack.db.query.QueryArgument;
 import dev.webfx.stack.db.query.QueryResult;
 import dev.webfx.stack.db.query.QueryService;
+import dev.webfx.stack.db.query.RestrictedReadRoleCheck;
 import dev.webfx.stack.db.submit.SubmitArgument;
 import dev.webfx.stack.db.submit.SubmitResult;
 import dev.webfx.stack.db.submit.SubmitService;
@@ -135,6 +137,16 @@ public final class ModalityDeviceLoginAuthenticationGateway implements ServerAut
         "[DeviceLoginFactorRequired] Prove your second factor in this tab, then approve again. A tab that"
         + " was already open does not count — approving a device asks for it again on purpose.";
 
+    /**
+     * The device asked for a restricted-read session and this account may not approve one, or this server is
+     * not ready to hold one. About the approver and the server, never about the code, so it may be specific
+     * for the reason the three above may. <b>Never answered by minting an ordinary session instead</b>: the
+     * device asked for less, and handing it more because less was unavailable is the one wrong answer.
+     */
+    static final String RESTRICTED_READ_NOT_AVAILABLE =
+        "[DeviceLoginRestrictedReadNotAvailable] This device asked for a restricted-read session. This account"
+        + " may not approve one, or this server is not set up to hold one.";
+
     static final String UNDELIVERED =
         "[DeviceLoginUndelivered] The session was created but could not be delivered to the device. End it"
         + " from the sign-in security page, and have the device ask for a new code.";
@@ -145,7 +157,9 @@ public final class ModalityDeviceLoginAuthenticationGateway implements ServerAut
     // account; this catches a person attached afterwards, which the trigger cannot see.
     private static final String ACCOUNT_SQL =
         "select a.device_login," +
-        " (select count(*) from person p where p.frontend_account_id = a.id and p.removed is not true)" +
+        " (select count(*) from person p where p.frontend_account_id = a.id and p.removed is not true)," +
+        // V0208. Third, so the two positions read above keep their meaning.
+        " a.restricted_device_login" +
         " from frontend_account a where a.id = $1 and a.disabled is not true";
 
     // Both forms bind the SAME five parameters, and the request's age is a literal rather than a sixth.
@@ -168,14 +182,23 @@ public final class ModalityDeviceLoginAuthenticationGateway implements ServerAut
     // across the driver boundary, and that is the bet no unit test on this side of it can settle.
     static final String INSERT_COLUMNS =
         "insert into device_login_attempt (requested_at, decided_at, frontend_account_id, outcome, audience,"
-        + " session_family_id, approver_sign_in_method) values ";
+        + " session_family_id, approver_sign_in_method, restricted_read) values ";
     /** Without a known request time: a refusal that never reached a pending entry has no request to date. */
     static final String INSERT_NO_AGE_SQL =
-        INSERT_COLUMNS + "(now(), now(), $1, $2, $3, $4, $5)";
+        INSERT_COLUMNS + "(now(), now(), $1, $2, $3, $4, $5, false)";
 
     /** With one, dated back from now by the seconds the request stood. Same five parameters as above. */
     static String insertWithAgeSql(long ageSeconds) {
-        return INSERT_COLUMNS + "(now() - interval '" + ageSeconds + " seconds', now(), $1, $2, $3, $4, $5)";
+        return insertWithAgeSql(ageSeconds, false);
+    }
+
+    /**
+     * {@code restrictedRead} is a literal for the reason the age is: a Java boolean cannot carry SQL, and a
+     * sixth parameter would be one more bet on type inference across the driver boundary.
+     */
+    static String insertWithAgeSql(long ageSeconds, boolean restrictedRead) {
+        return INSERT_COLUMNS + "(now() - interval '" + ageSeconds + " seconds', now(), $1, $2, $3, $4, $5, "
+               + restrictedRead + ")";
     }
 
     /** How long a decision is kept. Tighter than the Activity tab's 90-day filter, on purpose: see V0181. */
@@ -261,12 +284,13 @@ public final class ModalityDeviceLoginAuthenticationGateway implements ServerAut
 
         long now = System.currentTimeMillis();
         String code = PendingDeviceLoginStore.getInstance()
-            .register(runId, serverSessionId, credentials.backoffice(), now);
+            .register(runId, serverSessionId, credentials.backoffice(), credentials.restrictedRead(), now);
         if (code == null)
             return Future.failedFuture("Too many device logins are waiting; try again shortly");
 
         // The code is NOT logged. This line says a device is waiting, not which one or for whom.
-        Console.log(LOG_PREFIX + "a device is waiting for approval (" + credentials.backoffice() + " requested)");
+        Console.log(LOG_PREFIX + "a device is waiting for approval (" + credentials.backoffice() + " requested"
+                    + (credentials.restrictedRead() ? ", restricted read" : "") + ")");
 
         AstObject reply = AST.createObject();
         reply.set("code", PendingDeviceLoginStore.format(code));
@@ -294,6 +318,8 @@ public final class ModalityDeviceLoginAuthenticationGateway implements ServerAut
         // session would be pushed to, and not the owning session: neither is the approver's business and
         // both are exactly what an attacker would want out of this call.
         reply.set("backofficeRequested", entry.backofficeRequested());
+        // So the page can say what kind of session is being approved BEFORE the approver decides.
+        reply.set("restrictedReadRequested", entry.restrictedReadRequested());
         reply.set("expiresInSeconds", Math.max(0, (entry.expiresAtMillis() - System.currentTimeMillis()) / 1000));
         return Future.succeededFuture(Json.formatObject(reply));
     }
@@ -329,6 +355,14 @@ public final class ModalityDeviceLoginAuthenticationGateway implements ServerAut
 
         Object accountId = Numbers.toLong(approver.getUserAccountId());
 
+        // What the device asked for, read WITHOUT consuming so the account can be judged for it before the
+        // code is spent (see (c)). Null for a code that is unknown or lapsed, which fails at (e) as it always
+        // did. Whatever is read here decides nothing by itself: the entry CONSUMED at (e) is the one that is
+        // minted from, and it is refused if it asks for a restricted-read session this did not clear.
+        PendingDeviceLoginStore.Pending asked =
+            PendingDeviceLoginStore.getInstance().peek(credentials.code(), System.currentTimeMillis());
+        boolean restrictedReadAsked = asked != null && asked.restrictedReadRequested();
+
         return FactorRequest.sessionMethods(sessionFamilyId).compose((String methods) -> {
             // (b) The same rule read off the token, because a pass's principal is not the only way in.
             //
@@ -356,6 +390,40 @@ public final class ModalityDeviceLoginAuthenticationGateway implements ServerAut
                     || longValue(accountResult.getValue(0, 1)) != 1)
                     return refuse(REFUSED_NOT_ENABLED, approver, null, null, methods);
 
+                // (c2) A restricted-read session, where one was asked for: this account must be allowed to
+                // approve one (V0208), and the server must be able to hold one. Both before the code is
+                // consumed, like (c). The readiness test is what makes this fail closed: a server that
+                // booted without the restricted-read lists, the entry policy or the database role would
+                // otherwise mint a session that is restricted in name and reads as an ordinary one.
+                //
+                // THE DATABASE ROLE IS ASKED AGAIN, NOW, rather than trusted from boot: a role widened by hand
+                // since then, or a boot whose check could not connect (a deploy holding the role's few
+                // connections, a database hiccup), would otherwise stand as verified, or as failed, until the
+                // next restart. Four small questions on the role's own connection, once per approval.
+                boolean accountMayApproveRestrictedRead = restrictedReadAsked
+                    && Boolean.TRUE.equals(accountResult.getValue(0, 2));
+                Future<Boolean> restrictedReadReady = !accountMayApproveRestrictedRead
+                    ? Future.succeededFuture(false)
+                    : RestrictedReadRoleCheck.verifyAndRegister(DataSourceModelService.getDefaultDataSourceId())
+                        // And the identity token must be REQUIRED here: a server that believes an identity
+                        // a client merely states has no marker worth the name, since the session's two ids
+                        // could be restated without it.
+                        .map(ignored -> dev.webfx.stack.session.token.IdentityTokenPolicy.isTokenRequired()
+                                        && ClientReadDenyList.isRestrictedReadReady())
+                        .otherwise(e -> false);
+                return restrictedReadReady.compose((Boolean restrictedReadCleared) -> {
+                if (restrictedReadAsked && !restrictedReadCleared) {
+                    Console.log(LOG_PREFIX + "a restricted-read session was asked for and is not available ("
+                                + (accountMayApproveRestrictedRead
+                                       ? "this server is not ready to hold one: "
+                                         + ClientReadDenyList.restrictedReadNotReadyBecause()
+                                       : "this account may not approve one")
+                                + ")");
+                    // The peeked entry, so the audit row says what kind of session was refused. Nothing is
+                    // consumed: the code stays good for an approver who may.
+                    return refuse(REFUSED_NOT_ENABLED, RESTRICTED_READ_NOT_AVAILABLE, approver, asked, null, methods);
+                }
+
                 // (d) Where the account holds a factor, it must have been proved IN THIS TAB within five
                 // minutes — so an already-open back-office tab is not a one-click second session.
                 return requiresFreshFactorProof(accountId, approverRunId, approverBackoffice)
@@ -375,6 +443,12 @@ public final class ModalityDeviceLoginAuthenticationGateway implements ServerAut
                             return refuse(REFUSED_CODE, approver, null, null, methods);
                         PendingDeviceLoginStore.Pending entry = consumed.entry();
 
+                        // (e2) The consumed entry is the authority on what was asked. It cannot differ from
+                        // what (c2) read - an entry is immutable and its code is its own - but if it ever
+                        // did, the answer is a refusal and never an ordinary session.
+                        if (entry.restrictedReadRequested() && !restrictedReadCleared)
+                            return refuse(REFUSED_CODE, approver, entry, null, methods);
+
                         // (f) The device must still be the client that asked. The run id is chosen by the
                         // client and authenticated by nothing; over five minutes that is not good enough.
                         if (!PushServerService.isClientOwnedBySession(entry.runId(), entry.ownerSessionId()))
@@ -382,6 +456,7 @@ public final class ModalityDeviceLoginAuthenticationGateway implements ServerAut
 
                         return mintAndPush(approver, accountId, entry, approverBackoffice, methods);
                     });
+                });
             // A database failure here is not a refusal and must not reach the caller as a raw driver
             // message. recover(), not otherwise(): this answers with a FAILED future, and otherwise() would
             // have wrapped one inside a succeeded one, so the caller would have been handed a Future as a
@@ -471,8 +546,13 @@ public final class ModalityDeviceLoginAuthenticationGateway implements ServerAut
                                        PendingDeviceLoginStore.Pending entry,
                                        boolean approverBackoffice, String approverMethods) {
         SessionAudience audience = SessionAudience.ofBackofficeFlag(approverBackoffice);
-        ModalityUserPrincipal devicePrincipal = ModalityUserPrincipal.forDeviceLogin(
-            approver.getUserPersonId(), approver.getUserAccountId());
+        // What the DEVICE asked for decides the kind, and only towards less: every gate for it was passed in
+        // approve(), which is the only caller.
+        ModalityUserPrincipal devicePrincipal = entry.restrictedReadRequested()
+            ? ModalityUserPrincipal.forRestrictedReadDeviceLogin(approver.getUserPersonId(), approver.getUserAccountId())
+            : ModalityUserPrincipal.forDeviceLogin(approver.getUserPersonId(), approver.getUserAccountId());
+        if (devicePrincipal.isRestrictedRead())
+            Console.log(LOG_PREFIX + "minting a RESTRICTED-READ session, approved by " + approver);
         // DEVICE_APPROVAL alone. Never the approver's methods: inheriting pk or totp would make this
         // session answer USED_FACTOR, and a command-line token could then reset other people's factors.
         return AuthenticatedState.createFor(devicePrincipal, approverBackoffice, audience,
@@ -534,6 +614,7 @@ public final class ModalityDeviceLoginAuthenticationGateway implements ServerAut
                || ACCOUNT_NOT_ELIGIBLE.equals(message)
                || APPROVER_NOT_ALLOWED.equals(message)
                || FACTOR_REQUIRED.equals(message)
+               || RESTRICTED_READ_NOT_AVAILABLE.equals(message)
                || UNDELIVERED.equals(message);
     }
 
@@ -574,7 +655,7 @@ public final class ModalityDeviceLoginAuthenticationGateway implements ServerAut
         else {
             long ageMillis = Math.max(0, System.currentTimeMillis()
                                          - (entry.expiresAtMillis() - PendingDeviceLoginStore.TTL_MILLIS));
-            sql = insertWithAgeSql(ageMillis / 1000);
+            sql = insertWithAgeSql(ageMillis / 1000, entry.restrictedReadRequested());
         }
         // One array for both statements: the age lives in the SQL, so there is no sixth to misalign.
         Object[] parameters = {accountId, outcome, audience, sessionFamilyId, approverMethods};

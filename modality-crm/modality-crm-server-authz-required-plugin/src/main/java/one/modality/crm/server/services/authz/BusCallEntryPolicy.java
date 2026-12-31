@@ -110,8 +110,16 @@ public final class BusCallEntryPolicy implements BusEntryGuard.Checker {
      * Modality server, for the reason the registrations beside it give: one registration line is a smaller
      * thing to own than a regenerated module-info.
      */
+    private static volatile boolean installed;
+
+    /** Whether this policy is the bus entry checker. A restricted-read session is not minted until it is. */
+    static boolean isInstalled() {
+        return installed && BusEntryGuard.isWired();
+    }
+
     public static void install() {
         BusEntryGuard.registerChecker(INSTANCE);
+        installed = true;
         Console.log("[BusCallEntryPolicy] Bus entry guard registered, "
             + (ENFORCING ? "ENFORCING on " + ENFORCED_AUDIENCES : "observing only")
             + ", over " + BusEndpointCatalogue.entries().size() + " declared addresses.");
@@ -119,6 +127,17 @@ public final class BusCallEntryPolicy implements BusEntryGuard.Checker {
 
     @Override
     public String refusalReason(String targetAddress) {
+        // A restricted-read session FIRST, and outside everything below: it is held to its own short list
+        // whatever ENFORCING says for other callers, whether or not the address is declared, and before
+        // judged() can read the call as server-internal. An endpoint queries as the server and returns what
+        // it finds, so for this caller an address that is not listed is an address that is refused.
+        if (RestrictedReadSessions.isRestrictedReadCaller()) {
+            if (RestrictedReadSessions.mayCall(targetAddress))
+                return null;
+            Console.log("[BusCallEntryPolicy] 🛡 REFUSED a restricted-read session's call to '" + targetAddress
+                + "': not on its list");
+            return BusEntryGuard.REFUSED;
+        }
         if (!judged())
             return null;
         int callerRank = callerRank();

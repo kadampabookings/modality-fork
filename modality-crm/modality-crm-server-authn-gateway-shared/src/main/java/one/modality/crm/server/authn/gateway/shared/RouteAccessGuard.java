@@ -101,7 +101,11 @@ public final class RouteAccessGuard {
      */
     public static Object backOfficeCallerPersonId(Object state) {
         Object userId = StateAccessor.getUserId(state);
+        // A restricted-read session (V0208) is a staff member's, but it is not staff here: what it reads leaves
+        // the organisation, and these endpoints answer with people. The bus entry policy already refuses it
+        // every address but its own short list; this is the same answer where the entry is not the only door.
         if (!(userId instanceof ModalityUserPrincipal principal) || principal.isSupportView()
+            || principal.isRestrictedRead()
             || StateAccessor.getSessionFamilyId(state) == null || !openedForTheBackOffice(state))
             return null;
         return principal.getUserPersonId();
