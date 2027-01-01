@@ -51,8 +51,9 @@ final class SiteOccupancy {
     /** The most nights asked at once: the rooms page loads 180 days and 14 on each side. */
     static final int MAX_NIGHTS = 230;
     /**
-     * The most nights of a festival. The longest hosted one had 16 (2026). An event's dates are columns its staff may write,
-     * so without a limit of its own they could be stretched over months of the host's calendar.
+     * The most nights of a festival, early arrivals and late departures included. The longest hosted one had 19 (2026). An
+     * event's dates are columns its staff may write, so without a limit of its own they could be stretched over months of
+     * the host's calendar.
      */
     static final int MAX_FESTIVAL_NIGHTS = 31;
     /** How far back and ahead of today the nights may lie, as on the arrivals page. */
@@ -73,9 +74,13 @@ final class SiteOccupancy {
      */
     static final String SITE_SQL = "select s.organization_id from site s where s.id = $1::int";
 
-    /** A festival's venue and dates. {@code $1} = event, {@code $2} = the organisation that runs festivals. */
+    /**
+     * A festival's venue and nights, from its early-arrival day to its late-departure day: its guests sleep there on those
+     * too, beside the centre's own (Bruno, 2027-01-01). Neither can shorten the festival's own dates.
+     * {@code $1} = event, {@code $2} = the organisation that runs festivals.
+     */
     static final String FESTIVAL_SQL =
-        "select e.venue_id, e.start_date, e.end_date from event e" +
+        "select e.venue_id, least(e.start_date, e.pre_date), greatest(e.end_date, e.post_date) from event e" +
         " where e.id = $1::int and e.organization_id = $2::int and e.venue_id is not null";
 
     /**
@@ -179,7 +184,7 @@ final class SiteOccupancy {
             : new Target(siteId, nights, RoomAccess.positiveIntOf(site.getValue(0, 0)), null));
     }
 
-    /** A festival's venue over its dates, or null when the event is no festival, has no venue, is too long or lies too far away. */
+    /** A festival's venue over its nights, or null when the event is no festival, has no venue, is too long or lies too far away. */
     private static Future<Target> festivalTarget(int eventId) {
         return query(FESTIVAL_SQL, eventId, FESTIVAL_ORGANIZATION_ID).map(event -> {
             Nights nights = event.getRowCount() == 0 ? null
@@ -205,7 +210,8 @@ final class SiteOccupancy {
     }
 
     private static Future<Object> stays(Target target) {
-        return query(STAYS_SQL, target.siteId(), target.nights().first(), target.nights().last()).map(SiteOccupancy::toReply);
+        return query(STAYS_SQL, target.siteId(), target.nights().first(), target.nights().last())
+            .map(result -> toReply(result, target.nights()));
     }
 
     /** Runs a read as the server, across the caller's read scope. A failure is logged by the query service, not repeated to the caller. */
@@ -217,8 +223,12 @@ final class SiteOccupancy {
             .build())).recover(failure -> Future.failedFuture("The rooms could not be read"));
     }
 
-    /** The rows as {@code {stays: [{roomId, configurationId, eventId, ref, firstNight, lastNight, people}]}}, nights as ISO text. */
-    static Object toReply(QueryResult result) {
+    /**
+     * The rows as {@code {firstNight, lastNight, stays: [{roomId, configurationId, eventId, ref, firstNight, lastNight, people}]}},
+     * nights as ISO text. The outer two are the nights read: whoever asks by a festival does not choose them, and must not
+     * take a night that was not read for a free one.
+     */
+    static Object toReply(QueryResult result, Nights nights) {
         AstArray stays = AST.createArray();
         for (int row = 0; row < result.getRowCount(); row++) {
             AstObject stay = AST.createObject();
@@ -233,6 +243,8 @@ final class SiteOccupancy {
             stays.push(stay);
         }
         AstObject reply = AST.createObject();
+        reply.setScalar("firstNight", nights.first().toString());
+        reply.setScalar("lastNight", nights.last().toString());
         reply.setArray("stays", stays);
         return reply;
     }
