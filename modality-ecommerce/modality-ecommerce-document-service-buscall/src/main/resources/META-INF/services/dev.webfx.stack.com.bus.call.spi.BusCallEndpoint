@@ -10,6 +10,7 @@ one.modality.ecommerce.document.service.buscall.RecordPaymentDocumentMethodEndpo
 one.modality.ecommerce.document.service.buscall.TransferPaymentDocumentMethodEndpoint
 one.modality.ecommerce.document.service.buscall.EditPaymentDocumentMethodEndpoint
 one.modality.ecommerce.document.service.buscall.DeletePaymentDocumentMethodEndpoint
+one.modality.ecommerce.document.service.buscall.LoadBookingReplayDocumentMethodEndpoint
 one.modality.ecommerce.document.service.buscall.LeaveEventQueueDocumentMethodEndpoint
 one.modality.ecommerce.document.service.buscall.LoadDocumentMethodEndpoint
 one.modality.ecommerce.document.service.buscall.LoadDocumentsMethodEndpoint

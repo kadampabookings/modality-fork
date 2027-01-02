@@ -1207,6 +1207,11 @@ public class ServerDocumentServiceProvider implements DocumentServiceProvider {
         return BookingPayments.delete(ThreadLocalStateHolder.getThreadLocalState(), documentId, moneyTransferId, comment);
     }
 
+    @Override
+    public Future<Object> loadBookingReplay(Object documentId) {
+        return BookingReplay.load(ThreadLocalStateHolder.getThreadLocalState(), documentId);
+    }
+
     /**
      * Refuses, as SOLD_OUT, a new front-office sharing place when no bed is free for it (room-mate plan
      * §1c, step 6). Returns the sold-out result to send back, or null to go ahead.

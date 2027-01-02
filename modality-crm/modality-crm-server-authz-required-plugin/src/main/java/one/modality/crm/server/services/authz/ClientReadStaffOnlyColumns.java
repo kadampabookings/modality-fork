@@ -4,7 +4,7 @@ import dev.webfx.stack.db.query.ClientReadDenyList;
 import dev.webfx.stack.session.state.ThreadLocalStateHolder;
 
 /**
- * The columns only staff may read from a client: every {@code comment}.
+ * The columns only staff may read from a client: every {@code comment}, and the one refused to staff as well.
  *
  * <h3>The decision (2026-12-07)</h3>
  *
@@ -31,6 +31,15 @@ import dev.webfx.stack.session.state.ThreadLocalStateHolder;
  *       pages ({@code use-video-sessions.ts}, {@code use-stream-event.ts}, {@code CeremonyOptionCard},
  *       {@code usePublicTalkPricing}). Denying them would blank those pages.</li>
  * </ul>
+ *
+ * <h3>A centre's room notes: refused to staff too</h3>
+ *
+ * <p>{@code resource_configuration.comment} is a centre's note on one of its rooms, and it can name people. Staff of
+ * other organisations, and a festival's team, read the same set-ups, so "staff" is too wide and no row rule can say
+ * "the set-up, without its note". The pages take the notes from
+ * {@code modality/service/resource/loadRoomSetupNotes}, which decides whose notes the caller may read, and no client
+ * query reads the column. Writing it is not affected: the write guard does not ask this list.
+ * See {@code docs/design/room-notes-server-rule.md}.
  *
  * <h3>Measured before declaring</h3>
  *
@@ -67,7 +76,6 @@ final class ClientReadStaffOnlyColumns {
         {"history", "comment"},
         {"list_item", "comment"},
         {"room_cleaning", "comment"},
-        {"resource_configuration", "comment"},
         {"rate", "comment"},
         {"option", "document_line_comment"},
         // NOT lt_test_set.comment: ClientReadUnusedTables denies that whole table, and declaring a column of a
@@ -90,17 +98,25 @@ final class ClientReadStaffOnlyColumns {
      * {@code noteIcon}, an expression over the comment.
      */
     static final boolean ENFORCING = true; // prod: enforcing since 2026-12-09 — see the TRIPWIRE note above
+    static final boolean ROOM_NOTES_REFUSED_TO_STAFF = false; // prod: staff still read it, for one release — set it to `true` in the NEXT release: on prod, `false` until ONE RELEASE AFTER the pages that use the endpoint (a tab still open on the old page reads the column). Kept on the line below ENFORCING, which differs on prod, so that the merge bringing it there conflicts.
 
     static void declare() {
         // The VERIFIED audience only, never isEffectivelyBackoffice(): that falls back to the client's own
         // `backoffice` claim when no token verified, so a caller with no session could name itself staff.
         ClientReadDenyList.registerStaffCallerTest(TokenBoundReadPolicy::isVerifiedBackoffice);
-        for (String[] column : STAFF_ONLY) {
-            if (ENFORCING)
-                ClientReadDenyList.denyColumnOutsideStaff(column[0], column[1]);
-            else
-                ClientReadDenyList.observeColumnOutsideStaff(column[0], column[1]);
-        }
+        for (String[] column : STAFF_ONLY)
+            declareStaffOnly(column[0], column[1]);
+        if (ROOM_NOTES_REFUSED_TO_STAFF)
+            ClientReadDenyList.denyColumn("resource_configuration", "comment");
+        else
+            declareStaffOnly("resource_configuration", "comment");
+    }
+
+    private static void declareStaffOnly(String table, String column) {
+        if (ENFORCING)
+            ClientReadDenyList.denyColumnOutsideStaff(table, column);
+        else
+            ClientReadDenyList.observeColumnOutsideStaff(table, column);
     }
 
     private ClientReadStaffOnlyColumns() {}
