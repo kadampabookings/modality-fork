@@ -45,4 +45,6 @@ public interface DocumentServiceBusAddresses {
 
     /** Mirrored in the React client's BUS_ADDRESSES.DELETE_PAYMENT. */
     String DELETE_PAYMENT_ADDRESS = "modality/service/document/deletePayment";
+
+    String LOAD_BOOKING_REPLAY_ADDRESS = "modality/service/document/loadBookingReplay";
 }

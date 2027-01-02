@@ -111,4 +111,9 @@ public class RemoteDocumentServiceProvider implements DocumentServiceProvider {
         return BusCallService.call(DocumentServiceBusAddresses.DELETE_PAYMENT_ADDRESS,
             new Object[] { documentId, moneyTransferId, comment });
     }
+
+    @Override
+    public Future<Object> loadBookingReplay(Object documentId) {
+        return BusCallService.call(DocumentServiceBusAddresses.LOAD_BOOKING_REPLAY_ADDRESS, new Object[] { documentId });
+    }
 }

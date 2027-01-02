@@ -32,11 +32,11 @@ import dev.webfx.stack.db.query.ClientReadDenyList;
  * cannot simply be denied — the screen breaks — so a column can also be waiting here for a reason other than the
  * screen: see the note at the end of {@link #declare()}.
  *
- * <p><b>Not everything named here is enforced.</b> Nine columns are WATCHED: declared so that reading one is
+ * <p><b>Not everything named here is enforced.</b> Ten columns are WATCHED: declared so that reading one is
  * reported and served, never refused. A watch is how a deny is decided — it answers "does anything still read
  * this, how often, and from where" without costing a broken screen to find out — and a watched column is
  * therefore a column that is <i>not</i> protected yet. Reading this list as the set of columns a client cannot
- * read is wrong by nine, which is the kind of error a reference makes exactly where it is trusted.
+ * read is wrong by ten, which is the kind of error a reference makes exactly where it is trusted.
  *
  * <p><b>This list binds KBS3 clients only.</b> It is enforced in this server's query guard, and KBS2 runs its own
  * server and its own bus, so a KBS2 screen reading one of these columns is not refused by anything here — KBS2's
@@ -248,6 +248,10 @@ final class ClientReadSecrets {
         ClientReadDenyList.observeColumn("volunteering_application", "share_code");
         ClientReadDenyList.observeColumn("volunteering_date_proposal", "action_token_expires_at");
         ClientReadDenyList.observeColumn("volunteering_date_proposal", "action_token_used_at");
+        // Not a credential: the booking's events whole, with the name, the email and the request as submitted. No
+        // React statement selects it, and the back office gets what it may see of it from loadBookingReplay. Watched
+        // until production shows that nothing reads it, then to be denied (docs/design/booking-history-replay.md).
+        ClientReadDenyList.observeColumn("history", "changes");
         //
         // NOTHING HERE REFUSES ANYTHING, and none of these may be denied on this evidence alone: six have a
         // live reader, so a deny breaks a screen until that screen is given another way to do its job —
@@ -261,7 +265,7 @@ final class ClientReadSecrets {
         // ─────────────────────────────────────────────────────────────────────────────────────────────────
         Console.log("🛡 Client queries may not touch the sign-in, credential and key columns (2 tables, 7 columns),"
                     + " and may test but not read 4 capability columns, 3 tokens and a push endpoint (none"
-                    + " paused); 9 columns are watched"
-                    + " (mail.content, 7 credential-shaped flat, cart.uuid as a capability) and none refused");
+                    + " paused); 10 columns are watched"
+                    + " (mail.content, history.changes, 7 credential-shaped flat, cart.uuid as a capability) and none refused");
     }
 }

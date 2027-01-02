@@ -175,6 +175,17 @@ public final class DocumentService {
         return getProvider().deletePayment(documentId, moneyTransferId, comment);
     }
 
+    /**
+     * What a booking's history recorded, change by change, for the back office to show the booking as it was. Without
+     * the name, the email, the request and the other personal fields of the events.
+     *
+     * @param documentId the booking
+     * @return {@code {rows: [{id, isComplete, events: [{$codec, …}]}]}}, oldest first, {@code id} being the history row's
+     */
+    public static Future<Object> loadBookingReplay(Object documentId) {
+        return getProvider().loadBookingReplay(documentId);
+    }
+
     // Additional top-level utility methods to load a document (not directly implemented by the provider and not directly serialized)
 
     public static Future<DocumentAggregate> loadDocument(Object event, Object userPerson) {

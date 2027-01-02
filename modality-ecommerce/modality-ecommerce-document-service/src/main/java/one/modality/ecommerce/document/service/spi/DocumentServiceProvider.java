@@ -62,4 +62,7 @@ public interface DocumentServiceProvider {
     /** Deletes a payment entered by hand, or a whole transfer — see {@code DocumentService.deletePayment}. */
     Future<Object> deletePayment(Object documentId, Object moneyTransferId, Object comment);
 
+    /** What a booking's history recorded, change by change — see {@code DocumentService.loadBookingReplay}. */
+    Future<Object> loadBookingReplay(Object documentId);
+
 }
