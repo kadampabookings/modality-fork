@@ -522,6 +522,8 @@ public final class ProtectedEntityWritesJob implements ApplicationJob {
         //   sign-in account is never deleted. Enforcing from the start (2026-12-10). See RecordKeepingWritePolicy.
         // - and a sign-in account's fields: a client writes only backoffice and lang, every other field, present or
         //   future, refused. Enforcing from the start (2026-12-12). See AccountFieldsWritePolicy.
+        // - and a room or its set-up, written by staff holding a rooms screen where the room is, or for the event the
+        //   set-up is made for. Observing since 2027-01-02. See RoomWritePolicy.
         //
         // THREE RULES USED TO STAND HERE AND NO LONGER DO: an owner's email is their login, an email on
         // somebody else's account's person, and moving a person into another account. All three asked
@@ -551,7 +553,7 @@ public final class ProtectedEntityWritesJob implements ApplicationJob {
             new ChatWritePolicy(), new MediaConsumptionWritePolicy(), new FrontOfficeTablesWritePolicy(),
             new LabelWritePolicy(), new VolunteerWritePolicy(), new PushSubscriptionWritePolicy(),
             new SupportReportWritePolicy(), new ErrorWritePolicy(), new RecordKeepingWritePolicy(),
-            new AccountFieldsWritePolicy()));
+            new AccountFieldsWritePolicy(), new RoomWritePolicy()));
         Console.log("🛡 Write authorization active on " + REQUIRED_OPERATIONS.size() + " entities and "
                     + REQUIRED_OPERATIONS_BY_FIELD.size() + " fields"
                     + (ENFORCED_ENTITIES.isEmpty() ? " — observing only, nothing is refused yet"
@@ -584,7 +586,9 @@ public final class ProtectedEntityWritesJob implements ApplicationJob {
                     + "; history only added to, accounts never deleted — "
                     + (RecordKeepingWritePolicy.ENFORCING ? "ENFORCING" : "observing only")
                     + "; accounts: only back-office access and language written — "
-                    + (AccountFieldsWritePolicy.ENFORCING ? "ENFORCING" : "observing only"));
+                    + (AccountFieldsWritePolicy.ENFORCING ? "ENFORCING" : "observing only")
+                    + "; rooms and their set-ups by staff of the centre or of the event — "
+                    + (RoomWritePolicy.ENFORCING ? "ENFORCING" : "observing only"));
         // The read side says its own state for the same reason the three lines above say theirs, and it
         // did not on the day it started refusing: the only way to tell whether production was running the
         // enforcing build was to notice that the SAME jar had added MoneyAccount to the first line. That
