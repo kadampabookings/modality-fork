@@ -206,3 +206,4 @@ V0207__fixed_event_organization.sql
 V0208__restricted_read_device_login.sql
 V0209__room_set_up_in_use_not_deleted.sql
 V0210__room_type_cascade_only_on_change.sql
+V0211__payment_timeout_recorded.sql
